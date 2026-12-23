@@ -11,4 +11,8 @@ services:
     environment:
       # true: pull the latest commit (and rebuild if it changed) on every restart.
       - GIT_PULL=${GIT_PULL:-true}
+    volumes:
+      # The library: every EPUB and PDF in this folder and its subfolders.
+      # User 1000 in the container needs write access to it.
+      - ${LIBRARY:-./library}:/library
     restart: unless-stopped

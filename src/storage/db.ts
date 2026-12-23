@@ -1,5 +1,9 @@
 /**
- * Everything Folio Fox keeps lives in this browser's IndexedDB:
+ * Folio Fox keeps its library in one of two places, behind the same Store
+ * interface:
+ *
+ * - On the server, when it has a library folder (server-store.ts).
+ * - Otherwise in this browser's IndexedDB (createStore, below):
  *
  *   books      one record per book: title, format, cover… (small, listed often)
  *   files      the book file itself, keyed by book id (large, read when opening)
@@ -35,6 +39,19 @@ export interface BookRecord {
   progress?: number
   /** Place in the "Up next" queue, from 0; absent when the book isn't queued. */
   queue?: number
+  cover?: Blob
+  /** On the server: where the cover image is (a URL instead of a Blob). */
+  coverUrl?: string
+  /** On the server: a book found in the folder whose title, author and cover haven't been read yet. */
+  metadataPending?: boolean
+}
+
+/** What is read from a book file when it is added. */
+export interface BookMetadata {
+  title?: string
+  author?: string
+  /** The first author's name for sorting, e.g. "Austen, Jane". */
+  authorSort?: string
   cover?: Blob
 }
 
@@ -182,6 +199,12 @@ export interface PositionRecord {
 }
 
 export interface Store {
+  /** Where the library is kept. */
+  readonly kind: 'browser' | 'server'
+  /**
+   * Adds a book. The server store keys books by the file's SHA-256, so
+   * there the book's id is the same as its sha256 (whatever `book.id` was).
+   */
   addBook(book: BookRecord, file: Blob): Promise<void>
   listBooks(): Promise<BookRecord[]>
   getBook(id: string): Promise<BookRecord | undefined>
@@ -219,6 +242,10 @@ export interface Store {
   savePosition(bookId: string, position: ReadingPosition, when?: number): Promise<void>
   getSettings(): Promise<Settings>
   saveSettings(settings: Settings): Promise<void>
+  /** Server only: looks in the library folder again for added, moved and removed files. */
+  refresh?(): Promise<void>
+  /** Server only: saves what was read from a book found in the folder (see metadataPending). */
+  saveMetadata?(bookId: string, metadata: BookMetadata): Promise<void>
   close(): Promise<void>
 }
 
@@ -234,6 +261,26 @@ const updatedAt = (record: { updatedAt?: unknown }) =>
 /** Leaves out properties set to undefined, so a stored record has no empty fields. */
 function stripUndefined<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
+}
+
+/**
+ * The book with new details, or with the file's own details back ('reset').
+ * The file's details are kept in `original` while they differ.
+ */
+export function withDetails(book: BookRecord, details: { title: string; author?: string } | 'reset'): BookRecord {
+  const { original, title, author, authorSort, ...rest } = book
+  const from: BookDetails = original ?? { title, author, authorSort }
+  const next: BookDetails =
+    details === 'reset'
+      ? from
+      : {
+          title: details.title,
+          author: details.author || undefined,
+          // The file's sort name only fits the file's author.
+          authorSort: details.author === from.author ? from.authorSort : undefined,
+        }
+  const same = next.title === from.title && next.author === from.author
+  return stripUndefined({ ...rest, ...next, original: same ? undefined : from })
 }
 
 /** The book record with its progress set from a position, or removed for null. */
@@ -253,6 +300,8 @@ export function createStore(name = 'folio-fox'): Store {
   let blobs: Promise<boolean> | undefined
 
   return {
+    kind: 'browser',
+
     async addBook(book, file) {
       blobs ??= canStoreBlobs()
       const [record, data] = (await blobs)
@@ -311,19 +360,7 @@ export function createStore(name = 'folio-fox'): Store {
       const book = await request(books.get(bookId) as IDBRequest<BookRecord | undefined>)
       let updated: BookRecord | undefined
       if (book) {
-        const { original, title, author, authorSort, ...rest } = book
-        const from: BookDetails = original ?? { title, author, authorSort }
-        const next: BookDetails =
-          details === 'reset'
-            ? from
-            : {
-                title: details.title,
-                author: details.author || undefined,
-                // The file's sort name only fits the file's author.
-                authorSort: details.author === from.author ? from.authorSort : undefined,
-              }
-        const same = next.title === from.title && next.author === from.author
-        updated = stripUndefined({ ...rest, ...next, original: same ? undefined : from })
+        updated = withDetails(book, details)
         books.put(updated)
       }
       await finished(t)

@@ -1,19 +1,27 @@
-// A small static server for the built app (no dependencies).
+// A small server for the built app (no dependencies).
 //
 //   node serve.mjs                       serves ./dist on port 8000
 //   SITE_DIR=/srv/site PORT=8080 node serve.mjs
+//   LIBRARY_DIR=/library node serve.mjs  also serves the books in that folder
 //
-// Books never reach this server: they are read and stored in the browser.
-// It only serves the app's own files, with security headers. The Content
-// Security Policy is taken from index.html's <meta> tag, so there's one copy.
+// It serves the app's own files with security headers. The Content Security
+// Policy is taken from index.html's <meta> tag, so there's one copy.
+//
+// With LIBRARY_DIR, the library lives on the server: every EPUB and PDF in
+// that folder and its subfolders, with reading progress kept in its
+// .folio-fox/ subfolder (server/api.ts, server/library.ts). Without it, the
+// server only serves the app, and the app keeps books in the browser.
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { createGzip } from 'node:zlib'
+import { handleApi } from './server/api.ts'
+import { Library } from './server/library.ts'
 
 const ROOT = resolve(process.env.SITE_DIR ?? 'dist')
 const PORT = Number(process.env.PORT ?? 8000)
+const LIBRARY_DIR = process.env.LIBRARY_DIR ? resolve(process.env.LIBRARY_DIR) : undefined
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -61,7 +69,39 @@ const send = (res, status, text) => {
   res.end(text)
 }
 
+let library
+if (LIBRARY_DIR) {
+  try {
+    library = await Library.open(LIBRARY_DIR)
+  } catch (error) {
+    console.error(
+      `Folio Fox: can't use the library folder ${LIBRARY_DIR}. It must exist and be writable by this user ` +
+        `(uid ${process.getuid?.() ?? '?'}); on the host, for example: chown -R 1000:1000 <folder>.`,
+      error,
+    )
+    process.exit(1)
+  }
+  // Fingerprint the folder's books now, so the first visit is quick.
+  library.scan().then(
+    async () => {
+      const count = (await library.list()).books.length
+      console.log(`Folio Fox: ${count} ${count === 1 ? 'book' : 'books'} in ${LIBRARY_DIR}`)
+    },
+    error => console.error('Folio Fox: scanning the library failed', error),
+  )
+}
+
 const server = createServer(async (req, res) => {
+  const url = req.url ?? '/'
+  if (url.startsWith('/api/')) {
+    if (library) return handleApi(library, req, res, url.slice('/api/'.length), securityHeaders)
+    // The app asks this to choose where to keep books: here, in the browser.
+    if (url === '/api/status') {
+      res.writeHead(200, { ...securityHeaders, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+      return res.end(JSON.stringify({ library: false }))
+    }
+    return send(res, 404, 'Not found')
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD')
     return send(res, 405, 'Method not allowed')
@@ -110,7 +150,9 @@ const server = createServer(async (req, res) => {
   else stream.pipe(res)
 })
 
-server.listen(PORT, () => console.log(`Folio Fox: serving ${ROOT} on http://0.0.0.0:${PORT}`))
+server.listen(PORT, () =>
+  console.log(`Folio Fox: serving ${ROOT} on http://0.0.0.0:${PORT}` + (LIBRARY_DIR ? `, library in ${LIBRARY_DIR}` : '')),
+)
 
 const stop = () => server.close(() => process.exit(0))
 process.on('SIGTERM', stop)

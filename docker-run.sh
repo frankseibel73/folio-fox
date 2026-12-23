@@ -5,6 +5,9 @@
 #   sh docker-run.sh --build    rebuild the image first (after changing the Dockerfile)
 #   sh docker-run.sh --local    build from this folder instead of GitHub, then start
 #
+# LIBRARY sets the host folder with the books (default ./library next to this script).
+# User 1000 in the container needs write access to it.
+#
 # Code-only updates don't need a rebuild: `docker restart folio-fox` pulls the latest
 # commit and rebuilds the app inside the container (not with --local).
 set -e
@@ -14,6 +17,8 @@ NAME=folio-fox
 IMAGE=folio-fox
 REPO=https://github.com/frankseibel73/folio-fox.git#main
 PORT=${PORT:-8082}
+LIBRARY=${LIBRARY:-$(pwd)/library}
+mkdir -p "$LIBRARY"
 
 if [ "$1" = "--local" ]; then
   docker build --build-arg REPO_URL= -t "$IMAGE" .
@@ -27,6 +32,7 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d \
   --name "$NAME" \
   -p "$PORT:8000" \
+  -v "$LIBRARY:/library" \
   -e GIT_PULL="${GIT_PULL:-true}" \
   --restart unless-stopped \
   "$IMAGE"

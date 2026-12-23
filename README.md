@@ -1,9 +1,17 @@
 # Folio Fox
 
-A calm reader for EPUB and PDF books that runs entirely in your browser. There is no
-backend, no account and no analytics: books are stored in the browser's own storage
-(IndexedDB) and never leave your device. It works with a mouse, a keyboard or a touch
-screen, on desktop and phone screens.
+A calm reader for EPUB and PDF books in the browser. The library is a folder on the
+server: every EPUB and PDF in it and its subfolders, with your reading progress kept
+next to them, so every browser and device sees the same shelf. There are no accounts
+and no analytics. Without a library folder, Folio Fox keeps books in the browser's own
+storage (IndexedDB) instead. It works with a mouse, a keyboard or a touch screen, on
+desktop and phone screens.
+
+- **Library folder:** put books in the folder, in any subfolders you like, and choose
+  **Refresh** to see new ones without reloading the page (opening the page looks
+  too). Folio Fox reads each new book's title, author and cover once. A book is
+  known by its file's SHA-256, so renaming or moving a file keeps your place in it.
+  Books added in the app are saved at the top of the folder.
 
 - **Library:** add books with the file picker or by dropping them on the page. Covers,
   titles and authors come from the books. Group the shelf by author, or keep it in
@@ -11,7 +19,9 @@ screen, on desktop and phone screens.
   ("J.R.R. Tolkien", "J. R. R. Tolkien", "Tolkien, J. R. R."), and sorts authors by
   last name, using the EPUB's own sort name where it has one. Each book's "⋯" button
   adds it to Up next, edits its title and author, clears your progress, or removes it
-  (both after a confirmation).
+  (both after a confirmation). With a library folder, removing takes the book off the
+  shelf but leaves its file in the folder; adding the file in the app again brings it
+  back.
 - **Edit details:** correct a book's title or author, for example a misspelt author
   that grouping can't match. The change is stored in the library only; the file is
   untouched, and "Use the book's details" brings the file's details back.
@@ -21,7 +31,8 @@ screen, on desktop and phone screens.
   contents, a progress bar you can drag, and Folio Fox reopens each book where you left
   off.
 - **Progress file:** export your reading progress and your Up next list to a small
-  JSON file, and import it to restore them, in this browser or another one. Books are
+  JSON file, and import it to restore them, in this browser or another one, or in a
+  library folder (see "Moving a browser library to the server"). Books are
   matched by their file's SHA-256, so the import finds the same files wherever they
   were added. For each book the newer position wins, so importing an old file never
   undoes newer reading, and a cleared book stays cleared. The Up next list is taken as
@@ -34,12 +45,53 @@ screen, on desktop and phone screens.
 
 ## Running it
 
-Folio Fox is a static site served by a small Node server (`serve.mjs`) that adds the
-security headers. Node doesn't need to be installed: everything runs in Docker.
+Folio Fox is served by a small Node server (`serve.mjs`, no dependencies) that adds
+the security headers and, with a library folder, serves the library. Node doesn't
+need to be installed: everything runs in Docker.
 
 ```sh
 sh docker-run.sh --local     # build from this folder and start on http://localhost:8082
 ```
+
+### The library folder
+
+Map a folder on the host to `/library` in the container:
+
+```sh
+docker run -d --name folio-fox -p 8082:8000 -v /path/to/books:/library --restart unless-stopped folio-fox
+```
+
+`docker-run.sh` uses `./library` next to it, or the folder in `LIBRARY`
+(`LIBRARY=/path/to/books sh docker-run.sh`); with Compose, set `LIBRARY` the same way.
+
+- The container runs as user 1000, which needs write access to the folder
+  (`chown -R 1000:1000 /path/to/books`). If it can't write there, the container stops
+  and its log says so.
+- Folio Fox keeps its own data in `.folio-fox/` inside the folder: `state.json`
+  (details, positions, Up next, settings) and the covers. Back it up with the books.
+  Folders and files whose names start with a dot are skipped.
+- Without a mapped folder, the library is kept inside the container and is lost when
+  the container is removed. Set `LIBRARY_DIR=` (empty) to keep books in each browser
+  instead, as before.
+- **Anyone who can reach Folio Fox can read, add and remove books** and change your
+  progress: there are no accounts. Keep it on a network you trust, or put a password
+  in front of it in your reverse proxy (for example nginx `auth_basic`).
+- To add books through the app behind nginx, raise its upload limit (1 MB by
+  default) in the location: `client_max_body_size 500m;`. Copying files into the
+  folder needs no change.
+
+An existing container keeps books in the browser until it is recreated from a new
+image with the folder mapped: rebuild the image (`docker build`, or `sh docker-run.sh
+--build`), then remove the container and run it again with `-v`. A plain `docker
+restart` updates the code but not the image's settings.
+
+### Moving a browser library to the server
+
+1. In the old library, choose **Export progress**.
+2. Copy your book files into the library folder.
+3. Open Folio Fox with the library folder, and choose **Import progress** with the
+   file. Books are matched by their file's SHA-256, so the same files find their
+   places and Up next again. Edited titles and authors aren't in the file.
 
 Without `--local`, the image clones the repository from GitHub
 (`https://github.com/frankseibel73/folio-fox`) at build time. That repository has to
@@ -82,7 +134,8 @@ With a current Node (22 or newer) installed, the same `npm` commands work direct
 
 ### Tests
 
-- **Unit tests** (`tests/`) cover storage, reading positions, import, file
+- **Unit tests** (`tests/`) cover storage (in the browser and on the server, through
+  the real HTTP API on a temporary folder), reading positions, import, file
   detection, PDF layout, the EPUB sanitiser, DRM detection, the Content Security Policy
   and colour contrast. The test books are generated in code (`tests/fixtures/`),
   including `hostile-epub.ts`: an EPUB that tries to run scripts in about 20 ways.
@@ -91,7 +144,9 @@ With a current Node (22 or newer) installed, the same `npm` commands work direct
   error, failed request or CSP violation it doesn't expect. They also run axe-core
   accessibility checks on every screen and panel. `sh e2e/run.sh` builds the browser
   image (`e2e/Dockerfile`) on first use. Arguments are passed on to Playwright, for
-  example `sh e2e/run.sh --project=phone` or `sh e2e/run.sh -g contents`.
+  example `sh e2e/run.sh --project=phone` or `sh e2e/run.sh -g contents`. The
+  `server` project runs `e2e/server-library.spec.ts` against a second server with a
+  library folder.
 
 ## Keyboard
 
@@ -136,6 +191,12 @@ Other measures:
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, cross-origin opener
   and resource policies and a Permissions-Policy.
 - The app makes no requests to other hosts. `connect-src` is `'self' blob:`.
+- The library API (`server/api.ts`) only accepts changes that carry an `X-Folio-Fox`
+  header. Another site can't send that header to Folio Fox without a CORS preflight,
+  which the server never approves, so a page elsewhere can't change your library
+  through your browser. Book ids must be SHA-256 hashes, so a request can't name a
+  file outside the folder, and uploads must hash to their id. Uploaded file names are
+  cleaned of folders and odd characters.
 - pdf.js runs without its WebAssembly decoders and without XFA, so it needs neither
   `'wasm-unsafe-eval'` nor scripting. PDF JavaScript never runs.
 - Metadata from books (titles, authors, contents labels) is only ever inserted as text.
@@ -163,7 +224,8 @@ took it from 13 MB to under 300 KB. The few changes are listed in
 src/
   main.ts              routes between the library and the reader
   errors.ts            the messages for bad files
-  storage/db.ts        IndexedDB: books, files, positions, settings
+  storage/db.ts        the Store interface, and IndexedDB: books, files, positions, settings
+  storage/server-store.ts  the same Store over the server's API
   library/             library view, grouping and Up next, import, file type detection,
                        progress file
   reader/              reader shell (toolbars, contents, keys, progress), positions, swipes
@@ -171,18 +233,30 @@ src/
   epub/                foliate-js setup, sanitiser, sandbox check, DRM check, themes
   ui/                  theme, icons (fox logo, folded-corner bookmark), DOM helpers
 vendor/foliate-js/     the EPUB engine (pinned, trimmed, patched)
+server/library.ts      the library folder: scanning, fingerprints, state.json
+server/api.ts          its HTTP API, under /api/
 tests/  e2e/           unit tests and browser tests
-serve.mjs              static server with the security headers
+serve.mjs              the server: the app's files with security headers, and the API
 Dockerfile  docker-run.sh  docker-compose.yml  dev.sh
 ```
 
 ## Known limitations
 
-**Not in this version:** highlights, notes, search, sync between devices, and books
-with DRM. DRM-protected EPUBs (Adobe, Readium LCP, Apple FairPlay) and
+**Not in this version:** highlights, notes, search, accounts, and books with DRM. DRM-protected EPUBs (Adobe, Readium LCP, Apple FairPlay) and
 password-protected PDFs are refused with a message.
 
-**Storage**
+**Library folder**
+- There are no accounts, so everyone who can reach Folio Fox shares one library and
+  one set of reading positions.
+- A book removed in the app stays hidden even if its file is copied in again; add it
+  in the app to bring it back. To delete a book for good, delete its file.
+- The first visit after adding many books reads each new book once in the browser
+  (to get its title, author and cover), which downloads it. Large PDFs take a moment.
+- A changed file is noticed by its size and modification time.
+- The positions are saved as you read, so with two devices open on the same book, the
+  last one to move wins.
+
+**Browser storage** (without a library folder)
 - Books live only in this browser's storage. Clearing the site's data, or uninstalling
   the browser, deletes them and your reading positions. Export your progress to keep
   it; the books themselves have to be added again from your own copies.

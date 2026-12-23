@@ -3,7 +3,7 @@ import type { BookFormat, BookRecord, LibraryGrouping, Store } from '../storage/
 import { progressLabel } from '../reader/position.ts'
 import { announce, h, icon } from '../ui/dom.ts'
 import * as icons from '../ui/icons.ts'
-import { importFiles, summarize, type MetadataReader } from './import.ts'
+import { fillMetadata, importFiles, summarize, type MetadataReader } from './import.ts'
 import {
   exportProgress,
   importProgress,
@@ -33,9 +33,14 @@ const hueFor = (id: string) => [...id].reduce((sum, c) => (sum * 31 + c.charCode
 
 export function libraryView(store: Store, readers: Partial<Record<BookFormat, MetadataReader>>): View {
   const coverUrls: string[] = []
+  /** On the server, books live in its library folder; otherwise in this browser. */
+  const onServer = store.kind === 'server'
   let busy = false
+  let refreshing = false
   let books: BookRecord[] = []
   let grouping: LibraryGrouping = 'none'
+  /** Stops reading details of new books when the view closes. */
+  const stopped = new AbortController()
 
   const fileInput = h('input', {
     type: 'file',
@@ -51,6 +56,14 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     icon(icons.plus),
     'Add books',
   )
+  const refreshButton = onServer
+    ? h(
+        'button',
+        { type: 'button', class: 'button', title: 'Look for new books in the library folder', onclick: () => void refresh(true) },
+        icon(icons.refresh),
+        'Refresh',
+      )
+    : null
   const groupSelect = h(
     'select',
     { id: 'group-select', onchange: () => void changeGrouping() },
@@ -77,10 +90,26 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     { class: 'empty-state' },
     icon(icons.upload, 'icon empty-icon'),
     h('p', { class: 'empty-title' }, 'Your shelf is empty'),
-    h('p', {}, 'Drop EPUB or PDF files anywhere on this page, or choose them with “Add books”.'),
-    h('p', { class: 'empty-note' }, 'Books stay on this device. They are stored in this browser and never uploaded.'),
+    onServer
+      ? h(
+          'p',
+          {},
+          'Put EPUB or PDF files in the library folder on the server and choose “Refresh”. ' +
+            'Or drop them anywhere on this page, or choose them with “Add books”, to save them there.',
+        )
+      : h('p', {}, 'Drop EPUB or PDF files anywhere on this page, or choose them with “Add books”.'),
+    h(
+      'p',
+      { class: 'empty-note' },
+      onServer
+        ? 'Books are kept on the server, in its library folder and its subfolders.'
+        : 'Books stay on this device. They are stored in this browser and never uploaded.',
+    ),
   )
   const busyNote = h('p', { class: 'busy-note', hidden: true, role: 'status' }, 'Adding books…')
+  /** Shown while the details of books found in the folder are read; not announced. */
+  const detailsNote = h('p', { class: 'busy-note', hidden: true }, 'Reading titles and covers of new books…')
+  const serverNotice = h('p', { class: 'notice', role: 'alert', hidden: true })
   const dropOverlay = h(
     'div',
     { class: 'drop-overlay', hidden: true, 'aria-hidden': 'true' },
@@ -114,8 +143,11 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     h(
       'p',
       {},
-      'Save your place in every book, and your Up next list, to a file. Import it to restore them after clearing this ' +
-        'browser’s data, or in another browser or on another device that has the same books.',
+      onServer
+        ? 'Save your place in every book, and your Up next list, to a file, as a backup or to take to another ' +
+            'Folio Fox library with the same books. Import a file to bring them back.'
+        : 'Save your place in every book, and your Up next list, to a file. Import it to restore them after clearing this ' +
+            'browser’s data, or in another browser or on another device that has the same books.',
     ),
     h('div', { class: 'progress-actions' }, exportButton, importButton, progressInput),
   )
@@ -127,7 +159,7 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       'header',
       { class: 'app-header' },
       h('div', { class: 'brand' }, icon(icons.foxLogo, 'logo'), h('span', { class: 'brand-name' }, 'Folio Fox')),
-      addButton,
+      h('div', { class: 'header-actions' }, refreshButton, addButton),
       fileInput,
     ),
     h(
@@ -135,7 +167,9 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       { class: 'shelf' },
       h('h1', { id: 'library-heading', class: 'shelf-heading' }, 'Your library'),
       window.isSecureContext ? null : h('p', { class: 'notice', role: 'note' }, INSECURE_MESSAGE),
+      serverNotice,
       busyNote,
+      detailsNote,
       queueSection,
       toolbar,
       list,
@@ -147,6 +181,9 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
   )
 
   function cover(book: BookRecord): HTMLElement {
+    if (book.coverUrl) {
+      return h('div', { class: 'cover' }, h('img', { src: book.coverUrl, alt: '', loading: 'lazy', decoding: 'async' }))
+    }
     if (book.cover) {
       const url = URL.createObjectURL(book.cover)
       coverUrls.push(url)
@@ -239,8 +276,24 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     return h('ul', { class: 'book-grid', 'aria-labelledby': labelledBy }, ...items.map(card))
   }
 
+  /**
+   * A selector for the focused control in the shelf, so a re-render that
+   * replaces it (new books arriving) can focus its replacement.
+   */
+  function focusedControl(): string | undefined {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || !(list.contains(active) || queueList.contains(active))) return undefined
+    for (const name of ['data-actions', 'data-queue']) {
+      const value = active.getAttribute(name)
+      if (value) return `[${name}="${CSS.escape(value)}"]`
+    }
+    const href = active.getAttribute('href')
+    return href ? `.${active.className.split(' ')[0]}[href="${CSS.escape(href)}"]` : undefined
+  }
+
   async function render() {
     books = await store.listBooks()
+    const focused = focusedControl()
     for (const url of coverUrls.splice(0)) URL.revokeObjectURL(url)
 
     const queued = upNext(books)
@@ -265,6 +318,65 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     toolbar.hidden = books.length === 0
     empty.hidden = books.length > 0
     progressTools.hidden = books.length === 0
+    if (focused && !element.contains(document.activeElement)) element.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
+  }
+
+  /** Says the server can't be reached, or clears that once it can. */
+  function serverProblem(error?: unknown) {
+    if (error) console.warn('Server request failed', error)
+    serverNotice.textContent = error
+      ? `Folio Fox could not reach its library on the server. ${error instanceof Error ? error.message : ''}`.trim()
+      : ''
+    serverNotice.hidden = !error
+  }
+
+  /**
+   * Looks in the server's folder for new, moved and removed books. `say`
+   * announces what changed (when the reader asked for it).
+   */
+  async function refresh(say: boolean) {
+    if (!store.refresh || refreshing) return
+    refreshing = true
+    refreshButton?.setAttribute('aria-disabled', 'true')
+    busyNote.textContent = 'Looking for new books…'
+    busyNote.hidden = false
+    const before = new Set(books.map(book => book.id))
+    try {
+      await store.refresh()
+      await render()
+      serverProblem()
+      const added = books.filter(book => !before.has(book.id)).length
+      const gone = before.size - books.filter(book => before.has(book.id)).length
+      if (say) {
+        const parts = [added ? `Found ${added} new ${added === 1 ? 'book' : 'books'}.` : 'No new books.']
+        if (gone) parts.push(`${gone} ${gone === 1 ? 'book is' : 'books are'} no longer in the folder.`)
+        announce(parts.join(' '))
+      }
+    } catch (error) {
+      serverProblem(error)
+      if (say) announce('The library on the server could not be reached.')
+    } finally {
+      refreshing = false
+      refreshButton?.removeAttribute('aria-disabled')
+      busyNote.hidden = true
+    }
+    await readDetails()
+  }
+
+  /** Reads title, author and cover of books found in the folder, in the background. */
+  let readingDetails = false
+  async function readDetails() {
+    if (readingDetails || !books.some(book => book.metadataPending)) return
+    readingDetails = true
+    detailsNote.hidden = false
+    try {
+      await fillMetadata(store, books, readers, () => (stopped.signal.aborted ? undefined : render()), stopped.signal)
+    } catch (error) {
+      console.warn('Could not read the details of new books', error)
+    } finally {
+      readingDetails = false
+      detailsNote.hidden = true
+    }
   }
 
   /** Focuses a control after a re-render, by a data attribute; falls back to "Add books". */
@@ -447,7 +559,14 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     )
     dialog.replaceChildren(
       h('h2', { id: 'remove-heading' }, 'Remove this book?'),
-      h('p', { id: 'remove-text' }, `“${book.title}” and your place in it will be deleted from this browser.`),
+      h(
+        'p',
+        { id: 'remove-text' },
+        onServer
+          ? `“${book.title}” will be taken off your shelf, and your place in it forgotten. Its file stays in the ` +
+              'library folder on the server; add it here again to bring it back.'
+          : `“${book.title}” and your place in it will be deleted from this browser.`,
+      ),
       h('div', { class: 'dialog-actions' }, cancel, remove),
     )
     dialog.showModal()
@@ -555,11 +674,12 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
   async function add(files: File[]) {
     if (!files.length || busy) return
     busy = true
+    busyNote.textContent = onServer ? 'Adding books to the library on the server…' : 'Adding books…'
     busyNote.hidden = false
     addButton.disabled = true
     try {
       const results = await importFiles(files, store, readers)
-      if (results.some(r => r.status === 'added')) void navigator.storage?.persist?.()
+      if (!onServer && results.some(r => r.status === 'added')) void navigator.storage?.persist?.()
       await render()
       const message = summarize(results)
       announce(message)
@@ -626,15 +746,22 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
   document.addEventListener('drop', onDrop)
 
   void (async () => {
-    grouping = (await store.getSettings()).library.group
-    groupSelect.value = grouping
-    await render()
+    try {
+      grouping = (await store.getSettings()).library.group
+      groupSelect.value = grouping
+      await render()
+    } catch (error) {
+      serverProblem(error)
+    }
+    // On the server, show what's known at once, then look for new files.
+    if (onServer) await refresh(false)
   })()
 
   return {
     element,
     focus: () => addButton.focus({ preventScroll: true }),
     dispose() {
+      stopped.abort()
       document.removeEventListener('dragenter', onDragEnter)
       document.removeEventListener('dragover', onDragOver)
       document.removeEventListener('dragleave', onDragLeave)

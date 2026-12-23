@@ -35,6 +35,7 @@ export const fitPage = stroke('<rect x="6" y="3" width="12" height="18" rx="1.5"
 export const upload = stroke('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>')
 export const textSmaller = stroke('<path d="M3 19 8 6l5 13M5 15h6M16 12h5"/>')
 export const textLarger = stroke('<path d="M3 19 8 6l5 13M5 15h6M16 12h6M19 9v6"/>')
+export const refresh = stroke('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4h-4"/>')
 export const restart = stroke('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4h4"/>')
 export const download = stroke('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>')
 export const more = stroke('<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>')

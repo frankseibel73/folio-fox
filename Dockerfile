@@ -2,15 +2,18 @@
 # from GitHub at build time and updated with `git pull` on every container start.
 #
 #   docker build -t folio-fox .
-#   docker run -d --name folio-fox -p 8082:8000 --restart unless-stopped folio-fox
+#   docker run -d --name folio-fox -p 8082:8000 -v /path/to/books:/library --restart unless-stopped folio-fox
 #
 # Restart the container to pick up the latest commit: docker restart folio-fox
 # Set GIT_PULL=false to stay on the current checkout; REPO_URL / REPO_BRANCH to use a fork.
 # Build from a local working copy instead of GitHub (from the repo folder):
 #   docker build --build-arg REPO_URL= -t folio-fox .
 #
-# The server only serves the app. Books are opened and stored in each reader's
-# browser (IndexedDB) and are never uploaded, so the container needs no volume.
+# The library is the folder mapped to /library: every EPUB and PDF in it and its
+# subfolders. Reading progress, Up next and settings are kept in /library/.folio-fox/.
+# The container runs as user 1000 (node), which needs write access to the folder.
+# Without a mapped folder the library is kept inside the container and is lost when
+# it is removed. Set LIBRARY_DIR= (empty) to keep books in each browser instead.
 
 FROM node:lts-slim
 
@@ -22,14 +25,15 @@ ENV REPO_URL=${REPO_URL} \
     GIT_PULL=true \
     PORT=8000 \
     SITE_DIR=/srv/site \
+    LIBRARY_DIR=/library \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /srv \
- && chown node:node /srv
+ && mkdir -p /srv /library \
+ && chown node:node /srv /library
 
 COPY --chmod=755 <<'EOF' /usr/local/bin/start-folio-fox
 #!/bin/sh

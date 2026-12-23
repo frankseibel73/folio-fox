@@ -1,14 +1,8 @@
 import { describeError, BookError, needsHttps } from '../errors.ts'
-import type { BookFormat, BookRecord, Store } from '../storage/db.ts'
+import type { BookFormat, BookMetadata, BookRecord, Store } from '../storage/db.ts'
 import { detectFormat, titleFromFileName } from './detect.ts'
 
-export interface BookMetadata {
-  title?: string
-  author?: string
-  /** The first author's name for sorting, e.g. "Austen, Jane". */
-  authorSort?: string
-  cover?: Blob
-}
+export type { BookMetadata }
 
 /**
  * Reads title, author and cover from a book. It throws a BookError when the
@@ -87,6 +81,52 @@ export async function importFiles(
   const results: ImportResult[] = []
   for (const file of files) results.push(await importFile(file, store, readers))
   return results
+}
+
+/**
+ * Reads the title, author and cover of books the server found in its folder
+ * (metadataPending), one at a time, and saves them. Calls `onProgress` after
+ * every few books and at the end, so the shelf can show them. Stops early
+ * when `signal` aborts. Returns how many books were done.
+ */
+export async function fillMetadata(
+  store: Store,
+  books: BookRecord[],
+  readers: Partial<Record<BookFormat, MetadataReader>>,
+  onProgress: () => Promise<void> | void,
+  signal?: AbortSignal,
+  batch = 8,
+): Promise<number> {
+  const pending = books.filter(book => book.metadataPending)
+  if (!store.saveMetadata || !pending.length) return 0
+  let done = 0
+  for (const book of pending) {
+    if (signal?.aborted) break
+    let metadata: BookMetadata = {}
+    try {
+      const file = await store.getFile(book.id)
+      const reader = readers[book.format]
+      if (file && reader) metadata = await reader(file)
+    } catch (error) {
+      // A damaged or protected book keeps its file name as its title; opening it says what's wrong.
+      console.warn(`Could not read the details of ${book.fileName}`, error)
+    }
+    try {
+      await store.saveMetadata(book.id, {
+        title: cleanText(metadata.title),
+        author: cleanText(metadata.author, 200),
+        authorSort: cleanText(metadata.authorSort, 200),
+        cover: metadata.cover,
+      })
+      done++
+    } catch (error) {
+      // Removed meanwhile, or the server is away: it's tried again next time.
+      console.warn(`Could not save the details of ${book.fileName}`, error)
+    }
+    if (done % batch === 0) await onProgress()
+  }
+  if (done % batch !== 0) await onProgress()
+  return done
 }
 
 /** One sentence summing up an import, for the status announcement. */
