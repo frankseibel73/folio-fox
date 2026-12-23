@@ -70,6 +70,9 @@ docker run -d --name folio-fox -p 8082:8000 -v /path/to/books:/library --restart
 - Folio Fox keeps its own data in `.folio-fox/` inside the folder: `state.json`
   (details, positions, Up next, settings) and the covers. Back it up with the books.
   Folders and files whose names start with a dot are skipped.
+- The log's startup line ends in `library in /library` when the folder is used. Without
+  a library folder, the log starts with a warning, and it points out a variable whose
+  name is `LIBRARY_DIR` with a hidden character in it (easy to paste by accident).
 - Without a mapped folder, the library is kept inside the container and is lost when
   the container is removed. Set `LIBRARY_DIR=` (empty) to keep books in each browser
   instead, as before.

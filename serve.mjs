@@ -18,6 +18,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path'
 import { createGzip } from 'node:zlib'
 import { handleApi } from './server/api.ts'
 import { Library } from './server/library.ts'
+import { libraryWarning } from './server/startup.ts'
 
 const ROOT = resolve(process.env.SITE_DIR ?? 'dist')
 const PORT = Number(process.env.PORT ?? 8000)
@@ -70,6 +71,8 @@ const send = (res, status, text) => {
 }
 
 let library
+const warning = libraryWarning(process.env)
+if (warning) console.warn(warning)
 if (LIBRARY_DIR) {
   try {
     library = await Library.open(LIBRARY_DIR)
