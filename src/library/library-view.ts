@@ -1,3 +1,4 @@
+import { INSECURE_MESSAGE } from '../errors.ts'
 import type { BookFormat, BookRecord, Store } from '../storage/db.ts'
 import { progressLabel } from '../reader/position.ts'
 import { announce, h, icon } from '../ui/dom.ts'
@@ -63,7 +64,15 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       addButton,
       fileInput,
     ),
-    h('section', { class: 'shelf' }, h('h1', { id: 'library-heading', class: 'shelf-heading' }, 'Your library'), busyNote, list, empty),
+    h(
+      'section',
+      { class: 'shelf' },
+      h('h1', { id: 'library-heading', class: 'shelf-heading' }, 'Your library'),
+      window.isSecureContext ? null : h('p', { class: 'notice', role: 'note' }, INSECURE_MESSAGE),
+      busyNote,
+      list,
+      empty,
+    ),
     dropOverlay,
     dialog,
   )

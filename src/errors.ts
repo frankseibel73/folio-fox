@@ -1,5 +1,5 @@
 /** Problems with a book file or with storing it, worded for the reader. */
-export type BookErrorKind = 'unsupported' | 'corrupt' | 'protected' | 'empty' | 'too-large' | 'storage'
+export type BookErrorKind = 'unsupported' | 'corrupt' | 'protected' | 'empty' | 'too-large' | 'insecure' | 'storage'
 
 export class BookError extends Error {
   readonly kind: BookErrorKind
@@ -20,6 +20,15 @@ export const protectedBook = (detail = 'It is protected with DRM or a password.'
   new BookError('protected', `This book can't be opened. ${detail} Folio Fox only reads unprotected books.`)
 
 export const emptyFile = () => new BookError('empty', 'The file is empty.')
+
+/**
+ * Browsers only offer the Web Crypto API (used to fingerprint books) on
+ * HTTPS or localhost. Over plain HTTP to another address it is missing.
+ */
+export const INSECURE_MESSAGE =
+  'Books can only be added when Folio Fox is opened over HTTPS (or on localhost). This page was opened over plain HTTP, so the browser turns off features Folio Fox needs.'
+
+export const needsHttps = () => new BookError('insecure', INSECURE_MESSAGE)
 
 /** The largest file Folio Fox adds: importing reads the whole file into memory once. */
 export const MAX_FILE_SIZE = 500 * 1024 * 1024

@@ -30,6 +30,12 @@ every restart (`docker restart folio-fox`) and rebuilds the site only if it chan
 `docker compose up -d --build` works too; set `REPO_URL=` to build from this folder.
 `PORT` changes the port (default 8082).
 
+**Use HTTPS.** Browsers only allow some features Folio Fox needs (Web Crypto, used
+to fingerprint books) on HTTPS or `localhost`. Over plain `http://` to a server
+address, the library opens but books can't be added, and Folio Fox says so. Put the
+container behind an HTTPS reverse proxy (Caddy, Traefik, nginx and so on), or reach it
+through an SSH tunnel to `localhost`.
+
 The build in the image runs the unit tests first, so a broken commit never replaces a
 working site.
 

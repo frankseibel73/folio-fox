@@ -1,4 +1,4 @@
-import { describeError, BookError } from '../errors.ts'
+import { describeError, BookError, needsHttps } from '../errors.ts'
 import type { BookFormat, BookRecord, Store } from '../storage/db.ts'
 import { detectFormat, titleFromFileName } from './detect.ts'
 
@@ -20,6 +20,7 @@ export type ImportResult =
   | { status: 'failed'; name: string; message: string }
 
 export async function sha256(file: Blob): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw needsHttps()
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
