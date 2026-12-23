@@ -1,0 +1,62 @@
+import './ui/theme.css'
+import './library/library.css'
+import './reader/reader.css'
+import { describeError } from './errors.ts'
+import { createStore } from './storage/db.ts'
+import { libraryView, type View } from './library/library-view.ts'
+import type { MetadataReader } from './library/import.ts'
+import { messageView, readerView } from './reader/reader-view.ts'
+
+const main = document.getElementById('main') as HTMLElement
+const store = createStore()
+let current: View | undefined
+let navigation = 0
+
+// Read title, author and cover when a book is added. pdf.js and foliate-js
+// are loaded only then.
+const readers: Record<'pdf' | 'epub', MetadataReader> = {
+  pdf: async file => (await import('./pdf/pdf-metadata.ts')).readPdfMetadata(file),
+  epub: async file => (await import('./epub/metadata.ts')).readEpubMetadata(file),
+}
+
+const show = (view: View) => {
+  current = view
+  main.replaceChildren(view.element)
+  const title = view.element.dataset.title
+  document.title = title ? `${title} · Folio Fox` : 'Folio Fox'
+}
+
+/** Hash routes: #/ is the library, #/read/<book id> opens a book. */
+async function route() {
+  const id = ++navigation
+  const match = location.hash.match(/^#\/read\/([^/]+)$/)
+
+  const previous = current
+  current = undefined
+  await previous?.dispose()
+
+  let view: View
+  try {
+    view = match ? await readerView(store, decodeURIComponent(match[1])) : libraryView(store, readers)
+  } catch (error) {
+    console.error(error)
+    view = messageView('Something went wrong', 'Folio Fox could not open its storage. Private browsing can block it; try a normal window.')
+  }
+  // A newer navigation started while this one was loading.
+  if (id !== navigation) return void view.dispose()
+
+  show(view)
+  try {
+    await view.mount?.()
+  } catch (error) {
+    console.error(error)
+    await view.dispose()
+    if (id !== navigation) return
+    view = messageView('This book could not be opened', describeError(error))
+    show(view)
+  }
+  if (id === navigation) view.focus?.()
+}
+
+window.addEventListener('hashchange', () => void route())
+void route()

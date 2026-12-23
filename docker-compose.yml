@@ -1,0 +1,14 @@
+services:
+  folio-fox:
+    build:
+      context: .
+      args:
+        # Empty builds from this folder; set to a git URL to build from GitHub instead.
+        REPO_URL: ${REPO_URL-https://github.com/frankseibel73/folio-fox.git}
+    image: folio-fox
+    ports:
+      - "${PORT:-8082}:8000"
+    environment:
+      # true: pull the latest commit (and rebuild if it changed) on every restart.
+      - GIT_PULL=${GIT_PULL:-true}
+    restart: unless-stopped

@@ -1,0 +1,267 @@
+/**
+ * Everything Folio Fox keeps lives in this browser's IndexedDB:
+ *
+ *   books      one record per book: title, format, cover… (small, listed often)
+ *   files      the book file itself, keyed by book id (large, read when opening)
+ *   positions  the reading position, keyed by book id
+ *   settings   reader preferences, under a single key
+ */
+import { parsePosition, type ReadingPosition } from '../reader/position.ts'
+
+export type BookFormat = 'pdf' | 'epub'
+
+export interface BookRecord {
+  id: string
+  title: string
+  author?: string
+  format: BookFormat
+  fileName: string
+  size: number
+  /** SHA-256 of the file, to notice the same book being added twice. */
+  sha256: string
+  addedAt: number
+  lastOpenedAt?: number
+  /** Copied from the latest saved position, so the library can show it without another read. */
+  progress?: number
+  cover?: Blob
+}
+
+/**
+ * A Blob kept as plain bytes. WebKit can't store Blobs in IndexedDB in
+ * private browsing (the transaction fails without saying why), so there
+ * the file and cover are stored like this instead.
+ */
+interface StoredBytes {
+  bytes: ArrayBuffer
+  type: string
+}
+const isStoredBytes = (value: unknown): value is StoredBytes =>
+  typeof value === 'object' && value !== null && (value as StoredBytes).bytes instanceof ArrayBuffer
+const toBytes = async (blob: Blob): Promise<StoredBytes> => ({ bytes: await blob.arrayBuffer(), type: blob.type })
+const toBlob = <T>(value: T | StoredBytes): T | Blob => (isStoredBytes(value) ? new Blob([value.bytes], { type: value.type }) : value)
+const reviveBook = <T extends BookRecord | undefined>(book: T): T =>
+  book && isStoredBytes(book.cover) ? { ...book, cover: toBlob(book.cover) } : book
+
+/**
+ * Whether this browser can keep Blobs in IndexedDB. Checked in a throwaway
+ * database: in WebKit a refused Blob can leave its transaction unfinished,
+ * which would block every later write to the same stores.
+ */
+export function canStoreBlobs(): Promise<boolean> {
+  return new Promise(resolve => {
+    const name = 'folio-fox-blob-check'
+    let settled = false
+    let db: IDBDatabase | undefined
+    const done = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      db?.close()
+      indexedDB.deleteDatabase(name)
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), 3000)
+    const req = indexedDB.open(name, 1)
+    req.onupgradeneeded = () => req.result.createObjectStore('check')
+    req.onerror = () => done(false)
+    req.onsuccess = () => {
+      db = req.result
+      try {
+        const t = db.transaction('check', 'readwrite')
+        t.objectStore('check').put(new Blob(['check']), 1)
+        t.oncomplete = () => done(true)
+        t.onerror = t.onabort = () => done(false)
+      } catch {
+        done(false)
+      }
+    }
+  })
+}
+
+export type EpubTheme = 'light' | 'dark' | 'sepia'
+export type PdfZoom = 'fit-width' | 'fit-page' | number
+
+export interface Settings {
+  epub: { fontSize: number; theme: EpubTheme }
+  pdf: { zoom: PdfZoom }
+}
+
+export const FONT_SIZES = { min: 70, max: 200, step: 10 } as const
+export const PDF_ZOOM = { min: 0.25, max: 5 } as const
+
+/** The EPUB theme starts out matching the system's light or dark mode. */
+const systemTheme = (): EpubTheme => (globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+
+export const defaultSettings = (): Settings => ({
+  epub: { fontSize: 100, theme: systemTheme() },
+  pdf: { zoom: 'fit-width' },
+})
+
+/** Fills in defaults and drops values that are out of range, so stored data can't break the reader. */
+export function parseSettings(value: unknown): Settings {
+  const settings = defaultSettings()
+  if (typeof value !== 'object' || value === null) return settings
+  const { epub, pdf } = value as Partial<Record<keyof Settings, Record<string, unknown>>>
+  if (epub) {
+    const size = epub.fontSize
+    if (typeof size === 'number' && size >= FONT_SIZES.min && size <= FONT_SIZES.max) settings.epub.fontSize = Math.round(size)
+    if (epub.theme === 'light' || epub.theme === 'dark' || epub.theme === 'sepia') settings.epub.theme = epub.theme
+  }
+  if (pdf) {
+    const zoom = pdf.zoom
+    if (zoom === 'fit-width' || zoom === 'fit-page') settings.pdf.zoom = zoom
+    else if (typeof zoom === 'number' && zoom >= PDF_ZOOM.min && zoom <= PDF_ZOOM.max) settings.pdf.zoom = zoom
+  }
+  return settings
+}
+
+const VERSION = 1
+const SETTINGS_KEY = 'settings'
+
+const request = <T>(req: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+
+const finished = (tx: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    // The failing request has the error; the transaction gets it only once it aborts.
+    tx.onerror = event =>
+      reject((event.target as IDBRequest | null)?.error ?? tx.error ?? new DOMException('The transaction failed', 'UnknownError'))
+    tx.onabort = () => reject(tx.error ?? new DOMException('The transaction was aborted', 'AbortError'))
+  })
+
+function open(name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(name, VERSION)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      const books = db.createObjectStore('books', { keyPath: 'id' })
+      books.createIndex('sha256', 'sha256', { unique: true })
+      db.createObjectStore('files')
+      db.createObjectStore('positions', { keyPath: 'bookId' })
+      db.createObjectStore('settings')
+    }
+    req.onsuccess = () => {
+      const db = req.result
+      // Another tab is upgrading the database: step aside rather than block it.
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
+    req.onerror = () => reject(req.error)
+    req.onblocked = () => reject(new DOMException('Close other Folio Fox tabs and reload.', 'InvalidStateError'))
+  })
+}
+
+export interface Store {
+  addBook(book: BookRecord, file: Blob): Promise<void>
+  listBooks(): Promise<BookRecord[]>
+  getBook(id: string): Promise<BookRecord | undefined>
+  findBySha256(sha256: string): Promise<BookRecord | undefined>
+  getFile(id: string): Promise<Blob | undefined>
+  markOpened(id: string, when?: number): Promise<void>
+  removeBook(id: string): Promise<void>
+  getPosition(bookId: string): Promise<ReadingPosition | null>
+  savePosition(bookId: string, position: ReadingPosition, when?: number): Promise<void>
+  getSettings(): Promise<Settings>
+  saveSettings(settings: Settings): Promise<void>
+  close(): Promise<void>
+}
+
+export function createStore(name = 'folio-fox'): Store {
+  let db: Promise<IDBDatabase> | undefined
+  const connection = () => (db ??= open(name).catch(error => {
+    db = undefined
+    throw error
+  }))
+
+  const tx = async (stores: string[], mode: IDBTransactionMode) => (await connection()).transaction(stores, mode)
+  let blobs: Promise<boolean> | undefined
+
+  return {
+    async addBook(book, file) {
+      blobs ??= canStoreBlobs()
+      const [record, data] = (await blobs)
+        ? [book, file]
+        : [{ ...book, cover: book.cover && (await toBytes(book.cover)) }, await toBytes(file)]
+      const t = await tx(['books', 'files'], 'readwrite')
+      t.objectStore('books').add(record)
+      t.objectStore('files').put(data, book.id)
+      await finished(t)
+    },
+
+    async listBooks() {
+      const t = await tx(['books'], 'readonly')
+      const books = (await request(t.objectStore('books').getAll() as IDBRequest<BookRecord[]>)).map(reviveBook)
+      // Most recently read (or added) first.
+      return books.sort((a, b) => (b.lastOpenedAt ?? b.addedAt) - (a.lastOpenedAt ?? a.addedAt))
+    },
+
+    async getBook(id) {
+      const t = await tx(['books'], 'readonly')
+      return reviveBook(await request(t.objectStore('books').get(id) as IDBRequest<BookRecord | undefined>))
+    },
+
+    async findBySha256(sha256) {
+      const t = await tx(['books'], 'readonly')
+      return reviveBook(await request(t.objectStore('books').index('sha256').get(sha256) as IDBRequest<BookRecord | undefined>))
+    },
+
+    async getFile(id) {
+      const t = await tx(['files'], 'readonly')
+      return toBlob(await request(t.objectStore('files').get(id) as IDBRequest<Blob | StoredBytes | undefined>))
+    },
+
+    async markOpened(id, when = Date.now()) {
+      const t = await tx(['books'], 'readwrite')
+      const books = t.objectStore('books')
+      const book = await request(books.get(id) as IDBRequest<BookRecord | undefined>)
+      if (book) books.put({ ...book, lastOpenedAt: when })
+      await finished(t)
+    },
+
+    async removeBook(id) {
+      const t = await tx(['books', 'files', 'positions'], 'readwrite')
+      t.objectStore('books').delete(id)
+      t.objectStore('files').delete(id)
+      t.objectStore('positions').delete(id)
+      await finished(t)
+    },
+
+    async getPosition(bookId) {
+      const t = await tx(['positions'], 'readonly')
+      const record = await request(t.objectStore('positions').get(bookId) as IDBRequest<{ position?: unknown } | undefined>)
+      return parsePosition(record?.position)
+    },
+
+    async savePosition(bookId, position, when = Date.now()) {
+      const t = await tx(['books', 'positions'], 'readwrite')
+      const books = t.objectStore('books')
+      const book = await request(books.get(bookId) as IDBRequest<BookRecord | undefined>)
+      // Don't save a position for a book that was removed meanwhile (e.g. in another tab).
+      if (book) {
+        t.objectStore('positions').put({ bookId, position, updatedAt: when })
+        books.put({ ...book, progress: position.fraction })
+      }
+      await finished(t)
+    },
+
+    async getSettings() {
+      const t = await tx(['settings'], 'readonly')
+      return parseSettings(await request(t.objectStore('settings').get(SETTINGS_KEY)))
+    },
+
+    async saveSettings(settings) {
+      const t = await tx(['settings'], 'readwrite')
+      t.objectStore('settings').put(parseSettings(settings), SETTINGS_KEY)
+      await finished(t)
+    },
+
+    async close() {
+      if (db) (await db).close()
+      db = undefined
+    },
+  }
+}

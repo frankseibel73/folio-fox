@@ -1,0 +1,233 @@
+import type { BookFormat, BookRecord, Store } from '../storage/db.ts'
+import { progressLabel } from '../reader/position.ts'
+import { announce, h, icon } from '../ui/dom.ts'
+import * as icons from '../ui/icons.ts'
+import { importFiles, summarize, type MetadataReader } from './import.ts'
+
+export interface View {
+  element: HTMLElement
+  /** Runs once the element is in the page (so it can measure itself). May throw a BookError. */
+  mount?(): Promise<void>
+  /** Focus the element a keyboard user would expect after the view opens. */
+  focus?(): void
+  dispose(): void | Promise<void>
+}
+
+const ACCEPT = '.epub,.pdf,application/epub+zip,application/pdf'
+
+/** A stable, gentle colour for a book without a cover. */
+const hueFor = (id: string) => [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
+
+export function libraryView(store: Store, readers: Partial<Record<BookFormat, MetadataReader>>): View {
+  const coverUrls: string[] = []
+  let busy = false
+
+  const fileInput = h('input', {
+    type: 'file',
+    accept: ACCEPT,
+    multiple: true,
+    class: 'visually-hidden',
+    tabindex: -1,
+    'aria-hidden': 'true',
+  })
+  const addButton = h(
+    'button',
+    { type: 'button', class: 'button primary', onclick: () => fileInput.click() },
+    icon(icons.plus),
+    'Add books',
+  )
+  const list = h('ul', { class: 'book-grid', 'aria-labelledby': 'library-heading' })
+  const empty = h(
+    'div',
+    { class: 'empty-state' },
+    icon(icons.upload, 'icon empty-icon'),
+    h('p', { class: 'empty-title' }, 'Your shelf is empty'),
+    h('p', {}, 'Drop EPUB or PDF files anywhere on this page, or choose them with “Add books”.'),
+    h('p', { class: 'empty-note' }, 'Books stay on this device. They are stored in this browser and never uploaded.'),
+  )
+  const busyNote = h('p', { class: 'busy-note', hidden: true, role: 'status' }, 'Adding books…')
+  const dropOverlay = h(
+    'div',
+    { class: 'drop-overlay', hidden: true, 'aria-hidden': 'true' },
+    h('div', { class: 'drop-target' }, icon(icons.upload, 'icon drop-icon'), h('p', {}, 'Drop to add to your library')),
+  )
+  const dialog = h('dialog', { 'aria-labelledby': 'remove-heading', 'aria-describedby': 'remove-text' })
+
+  const element = h(
+    'div',
+    { class: 'library' },
+    h(
+      'header',
+      { class: 'app-header' },
+      h('div', { class: 'brand' }, icon(icons.foxLogo, 'logo'), h('span', { class: 'brand-name' }, 'Folio Fox')),
+      addButton,
+      fileInput,
+    ),
+    h('section', { class: 'shelf' }, h('h1', { id: 'library-heading', class: 'shelf-heading' }, 'Your library'), busyNote, list, empty),
+    dropOverlay,
+    dialog,
+  )
+
+  function cover(book: BookRecord): HTMLElement {
+    if (book.cover) {
+      const url = URL.createObjectURL(book.cover)
+      coverUrls.push(url)
+      return h('div', { class: 'cover' }, h('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' }))
+    }
+    const generated = h(
+      'div',
+      { class: 'cover generated' },
+      h('span', { class: 'generated-title' }, book.title),
+      book.author ? h('span', { class: 'generated-author' }, book.author) : null,
+      icon(icons.foxLogo, 'generated-logo'),
+    )
+    generated.style.setProperty('--hue', String(hueFor(book.id)))
+    return generated
+  }
+
+  function card(book: BookRecord): HTMLLIElement {
+    const progress = book.progress ?? 0
+    const started = progress > 0
+    const bar = h('div', { class: 'progress-bar', 'aria-hidden': 'true' }, h('span'))
+    ;(bar.firstElementChild as HTMLElement).style.width = `${progress * 100}%`
+    return h(
+      'li',
+      { class: 'book-card' },
+      h(
+        'a',
+        { class: 'book-open', href: `#/read/${encodeURIComponent(book.id)}` },
+        cover(book),
+        started ? bar : null,
+        h('span', { class: 'book-title' }, book.title),
+        book.author ? h('span', { class: 'book-author' }, book.author) : null,
+        h('span', { class: 'visually-hidden' }, started ? `, ${progressLabel(progress)} read` : ', not started'),
+      ),
+      h(
+        'div',
+        { class: 'book-meta' },
+        h('span', { class: 'format-badge' }, book.format.toUpperCase()),
+        started ? h('span', { class: 'book-progress', 'aria-hidden': 'true' }, icon(icons.bookmark), progressLabel(progress)) : null,
+        h(
+          'button',
+          { type: 'button', class: 'icon-button remove', 'aria-label': `Remove ${book.title}`, onclick: () => confirmRemove(book) },
+          icon(icons.trash),
+        ),
+      ),
+    )
+  }
+
+  async function render() {
+    const books = await store.listBooks()
+    for (const url of coverUrls.splice(0)) URL.revokeObjectURL(url)
+    list.replaceChildren(...books.map(card))
+    list.hidden = books.length === 0
+    empty.hidden = books.length > 0
+  }
+
+  function confirmRemove(book: BookRecord) {
+    const cancel = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Keep it')
+    const remove = h(
+      'button',
+      {
+        type: 'button',
+        class: 'button danger',
+        onclick: async () => {
+          dialog.close()
+          await store.removeBook(book.id)
+          await render()
+          announce(`Removed “${book.title}”.`)
+          addButton.focus()
+        },
+      },
+      'Remove',
+    )
+    dialog.replaceChildren(
+      h('h2', { id: 'remove-heading' }, 'Remove this book?'),
+      h('p', { id: 'remove-text' }, `“${book.title}” and your place in it will be deleted from this browser.`),
+      h('div', { class: 'dialog-actions' }, cancel, remove),
+    )
+    dialog.showModal()
+    cancel.focus()
+  }
+
+  async function add(files: File[]) {
+    if (!files.length || busy) return
+    busy = true
+    busyNote.hidden = false
+    addButton.disabled = true
+    try {
+      const results = await importFiles(files, store, readers)
+      if (results.some(r => r.status === 'added')) void navigator.storage?.persist?.()
+      await render()
+      const message = summarize(results)
+      announce(message)
+      if (results.some(r => r.status === 'failed')) showProblems(results.flatMap(r => (r.status === 'failed' ? [r] : [])))
+    } finally {
+      busy = false
+      busyNote.hidden = true
+      addButton.disabled = false
+    }
+  }
+
+  function showProblems(failed: { name: string; message: string }[]) {
+    const ok = h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'OK')
+    dialog.replaceChildren(
+      h('h2', { id: 'remove-heading' }, failed.length === 1 ? 'A file could not be added' : 'Some files could not be added'),
+      h('ul', { id: 'remove-text', class: 'problem-list' }, ...failed.map(f => h('li', {}, h('strong', {}, f.name), ' ', f.message))),
+      h('div', { class: 'dialog-actions' }, ok),
+    )
+    dialog.showModal()
+    ok.focus()
+  }
+
+  fileInput.addEventListener('change', () => {
+    const files = Array.from(fileInput.files ?? [])
+    fileInput.value = ''
+    void add(files)
+  })
+
+  // Drag and drop anywhere on the page.
+  let dragDepth = 0
+  const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false
+  const onDragEnter = (e: DragEvent) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    dragDepth++
+    dropOverlay.hidden = false
+  }
+  const onDragOver = (e: DragEvent) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  }
+  const onDragLeave = (e: DragEvent) => {
+    if (!hasFiles(e)) return
+    dragDepth = Math.max(0, dragDepth - 1)
+    if (dragDepth === 0) dropOverlay.hidden = true
+  }
+  const onDrop = (e: DragEvent) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    dragDepth = 0
+    dropOverlay.hidden = true
+    void add(Array.from(e.dataTransfer?.files ?? []))
+  }
+  document.addEventListener('dragenter', onDragEnter)
+  document.addEventListener('dragover', onDragOver)
+  document.addEventListener('dragleave', onDragLeave)
+  document.addEventListener('drop', onDrop)
+
+  void render()
+
+  return {
+    element,
+    focus: () => addButton.focus({ preventScroll: true }),
+    dispose() {
+      document.removeEventListener('dragenter', onDragEnter)
+      document.removeEventListener('dragover', onDragOver)
+      document.removeEventListener('dragleave', onDragLeave)
+      document.removeEventListener('drop', onDrop)
+      for (const url of coverUrls.splice(0)) URL.revokeObjectURL(url)
+    },
+  }
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      Book files are untrusted. Scripts may only come from this site itself: no inline
+      scripts, no eval, no blob: scripts. EPUB sections are shown in blob: iframes, which
+      inherit this policy, so scripts inside a book cannot run. serve.mjs sends the same
+      policy as a header and adds frame-ancestors 'none'.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; worker-src 'self'; connect-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f8f1e6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1f1a16" media="(prefers-color-scheme: dark)" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Folio Fox</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <main id="main" tabindex="-1"></main>
+    <div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
+    <noscript><p class="noscript">Folio Fox needs JavaScript to read books in your browser.</p></noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.git/
+*.log
+test-results/
+playwright-report/
+public/pdfjs/

@@ -1,0 +1,469 @@
+/* Messages (book not found, damaged file, …) */
+.message-view {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 18vh 1.5rem 2rem;
+  text-align: center;
+}
+.message-view h1 {
+  margin: 0;
+  font: 600 1.5rem/1.3 var(--font-serif);
+  overflow-wrap: anywhere;
+}
+.message-view p {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+}
+.message-logo {
+  width: 3.5rem;
+  height: 3.5rem;
+}
+
+/* The reading screen: a slim bar above and below, the book in between. */
+.reader {
+  --reader-bg: var(--bg);
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--reader-bg);
+  overflow: hidden;
+}
+.reader[data-format='pdf'] {
+  --reader-bg: color-mix(in srgb, var(--surface-2) 70%, var(--bg));
+}
+
+.reader-bar {
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem max(0.5rem, env(safe-area-inset-left)) 0.25rem max(0.5rem, env(safe-area-inset-right));
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  color: var(--muted);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+.reader-top {
+  border-bottom: 1px solid var(--line);
+  padding-top: max(0.25rem, env(safe-area-inset-top));
+}
+.reader-bottom {
+  border-top: 1px solid var(--line);
+  padding-bottom: max(0.25rem, var(--safe-bottom));
+}
+.reader-bar .icon-button {
+  color: var(--ink);
+}
+.reader-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0.25rem;
+  font: 500 0.95rem/1.3 var(--font-ui);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Immersive: the bars slide away and the book fills the screen. */
+.reader.immersive .reader-top,
+.reader.immersive .reader-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.reader.immersive .reader-top {
+  top: 0;
+  transform: translateY(-100%);
+}
+.reader.immersive .reader-bottom {
+  bottom: 0;
+  transform: translateY(100%);
+}
+.reader.immersive {
+  grid-template-rows: 0 1fr 0;
+}
+
+.progress {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0 0.25rem;
+}
+.progress-text {
+  flex: none;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .progress {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0;
+    text-align: center;
+  }
+}
+
+.progress-slider {
+  --fill: 0%;
+  flex: 1;
+  min-width: 4rem;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+.progress-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
+}
+.progress-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
+}
+.progress-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.progress-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.reader-stage {
+  grid-row: 2;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* PDF */
+.pdf-scroller {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.pdf-scroller:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+.pdf-pages {
+  position: relative;
+  margin: 0 auto;
+}
+.pdf-page {
+  position: absolute;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(40 25 10 / 0.18);
+}
+.pdf-page.failed::after {
+  content: 'This page could not be shown.';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #65554a;
+  font-size: 0.9rem;
+}
+.pdf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Contents drawer */
+dialog.drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(24rem, 88vw);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0 0 var(--safe-bottom);
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0 14px 14px 0;
+  overflow-y: auto;
+}
+.drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem 0.5rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.drawer-head h2 {
+  margin: 0;
+}
+.toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.toc {
+  padding: 0.5rem 0 1rem;
+}
+.toc ul ul {
+  padding-left: 1rem;
+}
+.toc-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6rem 1.25rem;
+  border: 0;
+  background: none;
+  text-align: left;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.toc-item:hover {
+  background: var(--surface-2);
+}
+.toc-item[aria-current] {
+  font-weight: 600;
+  color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.toc-empty {
+  padding: 1rem 1.25rem;
+}
+.go-to-page {
+  display: grid;
+  gap: 0.4rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.go-to-page label {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.go-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.go-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+/* Settings */
+dialog.settings-dialog {
+  width: min(22rem, calc(100vw - 2rem));
+  padding: 0 0 1.25rem;
+  overflow: hidden;
+}
+.settings-dialog .drawer-head {
+  margin-bottom: 0.5rem;
+}
+.settings-group {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.5rem 1.25rem;
+}
+.settings-label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.zoom-row,
+.fit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.zoom-row {
+  justify-content: space-between;
+}
+.fit-row .button {
+  flex: 1;
+}
+.zoom-level {
+  min-width: 4rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.icon-button.bordered {
+  border: 1px solid var(--line);
+}
+.button.toggle[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* EPUB: the page colours come from the reading theme, and the toolbars and
+   panels follow it, so a dark page never sits between bright bars. */
+.reader[data-reading-theme='light'] {
+  color-scheme: light;
+  --bg: #fffaf3;
+  --surface: #fffaf3;
+  --surface-2: #f1e6d6;
+  --ink: #2b211b;
+  --muted: #65554a;
+  --line: #e4d6c4;
+  --accent: #a34b1c;
+  --accent-ink: #ffffff;
+  --accent-soft: #f3dcc8;
+  --focus: #1d5fa6;
+}
+.reader[data-reading-theme='sepia'] {
+  color-scheme: light;
+  --bg: #f3e7cf;
+  --surface: #f8eedb;
+  --surface-2: #eadbbd;
+  --ink: #433427;
+  --muted: #5f4c3b;
+  --line: #d9c6a3;
+  --accent: #8a3a12;
+  --accent-ink: #ffffff;
+  --accent-soft: #ecd2b0;
+  --focus: #1d5fa6;
+}
+.reader[data-reading-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1c1815;
+  --surface: #26211d;
+  --surface-2: #322a24;
+  --ink: #e9dfd2;
+  --muted: #c2b1a0;
+  --line: #3e342c;
+  --accent: #efa06b;
+  --accent-ink: #1c1815;
+  --accent-soft: #4a3020;
+  --focus: #8ab8ff;
+}
+
+.epub-stage {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  outline: none;
+}
+.epub-stage foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.epub-stage:focus-visible {
+  box-shadow: inset 0 0 0 3px var(--focus);
+}
+
+.settings-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.theme-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.theme-row legend {
+  grid-column: 1 / -1;
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+.theme-option {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.theme-option input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.theme-option:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+.theme-option:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.theme-swatch {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2rem;
+  border: 1px solid rgb(0 0 0 / 0.15);
+  border-radius: 6px;
+  font: 600 1rem/1 var(--font-serif);
+}
+.theme-light .theme-swatch { background: #fffaf3; color: #2b211b; }
+.theme-sepia .theme-swatch { background: #f3e7cf; color: #433427; }
+.theme-dark .theme-swatch { background: #1c1815; color: #e9dfd2; }
+
+.shortcuts {
+  margin: 0.5rem 1.25rem 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+.shortcuts summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+}
+.shortcuts dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0.75rem 0 0;
+}
+.shortcuts dt {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.shortcuts dd {
+  margin: 0;
+  color: var(--muted);
+}
