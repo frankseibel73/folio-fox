@@ -6,7 +6,8 @@ backend, no account and no analytics: books are stored in the browser's own stor
 screen, on desktop and phone screens.
 
 - **Library:** add books with the file picker or by dropping them on the page. Covers,
-  titles and authors come from the books. Remove books after a confirmation.
+  titles and authors come from the books. Remove books, or clear your progress in
+  one, after a confirmation.
 - **Reading:** turn pages with buttons, the keyboard or a swipe. There's a table of
   contents, a progress bar you can drag, and Folio Fox reopens each book where you left
   off.

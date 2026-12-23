@@ -116,9 +116,22 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
         { class: 'book-meta' },
         h('span', { class: 'format-badge' }, book.format.toUpperCase()),
         started ? h('span', { class: 'book-progress', 'aria-hidden': 'true' }, icon(icons.bookmark), progressLabel(progress)) : null,
+        started
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'icon-button clear-progress',
+                'aria-label': `Clear progress in ${book.title}`,
+                title: 'Clear progress',
+                onclick: () => confirmClear(book),
+              },
+              icon(icons.restart),
+            )
+          : null,
         h(
           'button',
-          { type: 'button', class: 'icon-button remove', 'aria-label': `Remove ${book.title}`, onclick: () => confirmRemove(book) },
+          { type: 'button', class: 'icon-button remove', title: 'Remove book', 'aria-label': `Remove ${book.title}`, onclick: () => confirmRemove(book) },
           icon(icons.trash),
         ),
       ),
@@ -154,6 +167,33 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       h('h2', { id: 'remove-heading' }, 'Remove this book?'),
       h('p', { id: 'remove-text' }, `“${book.title}” and your place in it will be deleted from this browser.`),
       h('div', { class: 'dialog-actions' }, cancel, remove),
+    )
+    dialog.showModal()
+    cancel.focus()
+  }
+
+  function confirmClear(book: BookRecord) {
+    const cancel = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Keep it')
+    const clear = h(
+      'button',
+      {
+        type: 'button',
+        class: 'button primary',
+        onclick: async () => {
+          dialog.close()
+          await store.clearPosition(book.id)
+          await render()
+          announce(`Cleared your progress in “${book.title}”.`)
+          // The clear button is gone now; focus the book itself.
+          list.querySelector<HTMLElement>(`a[href="#/read/${CSS.escape(encodeURIComponent(book.id))}"]`)?.focus()
+        },
+      },
+      'Clear progress',
+    )
+    dialog.replaceChildren(
+      h('h2', { id: 'remove-heading' }, 'Clear your progress?'),
+      h('p', { id: 'remove-text' }, `Your place in “${book.title}” will be forgotten, and the book will open at the beginning.`),
+      h('div', { class: 'dialog-actions' }, cancel, clear),
     )
     dialog.showModal()
     cancel.focus()

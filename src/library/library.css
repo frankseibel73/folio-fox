@@ -177,10 +177,23 @@
   height: 1rem;
   color: var(--accent);
 }
+.book-meta .clear-progress,
+.book-meta .remove {
+  color: var(--muted);
+}
+.book-meta .clear-progress {
+  margin-left: auto;
+  margin-right: -0.5rem;
+}
+.book-meta .clear-progress:hover {
+  color: var(--accent);
+}
+.book-meta .clear-progress + .remove {
+  margin-left: 0;
+}
 .book-meta .remove {
   margin-left: auto;
   margin-right: -0.6rem;
-  color: var(--muted);
 }
 .book-meta .remove:hover {
   color: var(--danger);

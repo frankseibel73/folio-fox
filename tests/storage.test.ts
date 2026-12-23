@@ -161,6 +161,22 @@ describe('reading positions', () => {
     expect(await store.getPosition(record.id)).toEqual({ kind: 'pdf', page: 9, offset: 0.5, fraction: 0.85 })
   })
 
+  it('clears a position and the progress on the book record', async () => {
+    const store = newStore()
+    const record = book({ cover: new Blob(['png'], { type: 'image/png' }) })
+    await store.addBook(record, file())
+    await store.savePosition(record.id, { kind: 'pdf', page: 12, offset: 0.5, fraction: 0.4 })
+    await store.clearPosition(record.id)
+    expect(await store.getPosition(record.id)).toBeNull()
+    const cleared = (await store.getBook(record.id))!
+    expect(cleared.progress).toBeUndefined()
+    expect(cleared.title).toBe(record.title)
+    expect(await cleared.cover!.text()).toBe('png')
+    expect(await store.getFile(record.id)).toBeDefined()
+    // Clearing a book that is gone (or never read) is harmless.
+    await store.clearPosition('no-such-book')
+  })
+
   it('returns null for a book that was never opened', async () => {
     expect(await newStore().getPosition('missing')).toBeNull()
   })

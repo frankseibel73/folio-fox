@@ -163,6 +163,8 @@ export interface Store {
   getFile(id: string): Promise<Blob | undefined>
   markOpened(id: string, when?: number): Promise<void>
   removeBook(id: string): Promise<void>
+  /** Forgets the reading position, so the book opens at the start again. */
+  clearPosition(bookId: string): Promise<void>
   getPosition(bookId: string): Promise<ReadingPosition | null>
   savePosition(bookId: string, position: ReadingPosition, when?: number): Promise<void>
   getSettings(): Promise<Settings>
@@ -219,6 +221,18 @@ export function createStore(name = 'folio-fox'): Store {
       const books = t.objectStore('books')
       const book = await request(books.get(id) as IDBRequest<BookRecord | undefined>)
       if (book) books.put({ ...book, lastOpenedAt: when })
+      await finished(t)
+    },
+
+    async clearPosition(bookId) {
+      const t = await tx(['books', 'positions'], 'readwrite')
+      const books = t.objectStore('books')
+      t.objectStore('positions').delete(bookId)
+      const book = await request(books.get(bookId) as IDBRequest<BookRecord | undefined>)
+      if (book) {
+        const { progress: _, ...rest } = book
+        books.put(rest)
+      }
       await finished(t)
     },
 

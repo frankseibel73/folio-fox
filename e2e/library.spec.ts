@@ -1,4 +1,4 @@
-import { addBooks, expect, numberedPages, pdfFile, test } from './helpers.ts'
+import { addBooks, expect, numberedPages, openBook, pdfFile, progressText, test } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -78,4 +78,38 @@ test('sends the security headers', async ({ page }) => {
   expect(csp).toContain("script-src 'self';")
   expect(csp).toContain("frame-ancestors 'self'")
   expect(response.headers()['x-content-type-options']).toBe('nosniff')
+})
+
+test('clears the progress in a book after asking', async ({ page, problems }) => {
+  await addBooks(page, [pdfFile('long.pdf', { title: 'Long Read', pages: numberedPages(10) })])
+  await expect(page.getByRole('button', { name: 'Clear progress in Long Read' })).toHaveCount(0)
+
+  await openBook(page, /Long Read/)
+  await expect(progressText(page)).toContainText('Page 1 of 10')
+  await page.keyboard.press('End')
+  await expect(progressText(page)).toContainText('Page 10 of 10')
+  await page.getByRole('link', { name: 'Back to library' }).click()
+  await expect(page.locator('.book-progress')).toHaveText('100%')
+
+  // Keep it: nothing changes.
+  await page.getByRole('button', { name: 'Clear progress in Long Read' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Clear your progress?' })
+  await expect(dialog).toContainText('Your place in “Long Read” will be forgotten')
+  await expect(dialog.getByRole('button', { name: 'Keep it' })).toBeFocused()
+  await dialog.getByRole('button', { name: 'Keep it' }).click()
+  await expect(page.locator('.book-progress')).toHaveText('100%')
+
+  // Clear it: the progress goes, and focus lands on the book.
+  await page.getByRole('button', { name: 'Clear progress in Long Read' }).click()
+  await dialog.getByRole('button', { name: 'Clear progress' }).click()
+  await expect(page.locator('.book-progress')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Clear progress in Long Read' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /Long Read/ })).toBeFocused()
+  await expect(page.getByRole('link', { name: /Long Read/ })).toContainText('not started')
+
+  // It opens at the beginning, also after a reload.
+  await page.reload()
+  await openBook(page, /Long Read/)
+  await expect(progressText(page)).toContainText('Page 1 of 10')
+  expect(problems).toEqual([])
 })
