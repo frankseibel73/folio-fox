@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BookRecord } from '../src/storage/db.ts'
-import { authorKey, authorSortKey, groupByAuthor, moveQueued, nameFirst, toggleQueued, upNext } from '../src/library/shelf.ts'
+import { authorKey, authorSortKey, filterBooks, groupByAuthor, moveQueued, nameFirst, toggleQueued, upNext } from '../src/library/shelf.ts'
 
 const book = (id: string, overrides: Partial<BookRecord> = {}): BookRecord => ({
   id,
@@ -13,6 +13,45 @@ const book = (id: string, overrides: Partial<BookRecord> = {}): BookRecord => ({
   ...overrides,
 })
 const ids = (books: BookRecord[]) => books.map(b => b.id)
+
+describe('filtering by title or author', () => {
+  const shelf = [
+    book('azkaban', { title: 'Harry Potter and the Prisoner of Azkaban', author: 'J. K. Rowling & Mary Grandpré' }),
+    book('fellowship', { title: 'The Fellowship of the Ring', author: 'Tolkien, J.R.R.' }),
+    book('emma', { title: 'Emma', author: 'Jane Austen' }),
+    book('nameless', { title: 'Brontë’s Notes' }),
+  ]
+  const filter = (query: string) => ids(filterBooks(shelf, query))
+
+  it('keeps every book for an empty query', () => {
+    expect(filter('')).toEqual(ids(shelf))
+    expect(filter('   ')).toEqual(ids(shelf))
+  })
+
+  it('matches parts of the title or the author, ignoring case', () => {
+    expect(filter('azka')).toEqual(['azkaban'])
+    expect(filter('AUSTEN')).toEqual(['emma'])
+    expect(filter('the')).toEqual(['azkaban', 'fellowship'])
+  })
+
+  it('needs every word, in any order, across title and author', () => {
+    expect(filter('rowling azkaban')).toEqual(['azkaban'])
+    expect(filter('azkaban austen')).toEqual([])
+  })
+
+  it('ignores accents, apostrophes and punctuation', () => {
+    expect(filter('grandpre')).toEqual(['azkaban'])
+    expect(filter('brontes')).toEqual(['nameless'])
+    expect(filter('j.k.')).toEqual(['azkaban'])
+    expect(filter('j. r. r.')).toEqual(['fellowship'])
+  })
+
+  it('finds initials written with dots or spaces, and "Last, First" names either way', () => {
+    expect(filter('jk rowling')).toEqual(['azkaban'])
+    expect(filter('jrr tolkien')).toEqual(['fellowship'])
+    expect(filter('tolkien jrr')).toEqual(['fellowship'])
+  })
+})
 
 describe('grouping by author', () => {
   it('sorts authors and their titles, with unknown authors last', () => {

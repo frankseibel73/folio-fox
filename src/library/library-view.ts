@@ -15,7 +15,7 @@ import {
   summarizeImport,
   type ImportSummary,
 } from './progress-file.ts'
-import { groupByAuthor, moveQueued, toggleQueued, upNext } from './shelf.ts'
+import { filterBooks, groupByAuthor, moveQueued, toggleQueued, upNext } from './shelf.ts'
 
 export interface View {
   element: HTMLElement
@@ -27,6 +27,9 @@ export interface View {
 }
 
 const ACCEPT = '.epub,.pdf,application/epub+zip,application/pdf'
+
+/** The filter text, kept while the page is open, so it's still there after reading a book. */
+let savedFilter = ''
 
 /** A stable, gentle colour for a book without a cover. */
 const hueFor = (id: string) => [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
@@ -70,11 +73,42 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     h('option', { value: 'none' }, 'Don’t group'),
     h('option', { value: 'author' }, 'By author'),
   )
+  const filterInput = h('input', {
+    id: 'filter-input',
+    type: 'search',
+    placeholder: 'Title or author',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    maxlength: 200,
+    value: savedFilter,
+    'aria-describedby': 'filter-count',
+    oninput: () => filterChanged(),
+    onkeydown: (event: Event) => {
+      // Esc empties the filter; with the filter empty it does nothing here.
+      if ((event as KeyboardEvent).key === 'Escape' && filterInput.value) {
+        event.preventDefault()
+        clearFilter(false)
+      }
+    },
+  })
+  const filterCount = h('span', { id: 'filter-count', class: 'filter-count' })
   const toolbar = h(
     'div',
     { class: 'shelf-toolbar', hidden: true },
-    h('h2', { id: 'all-books-heading' }, 'All books'),
-    h('label', { class: 'group-control', for: 'group-select' }, 'Group', groupSelect),
+    h('h2', { id: 'all-books-heading' }, 'All books', ' ', filterCount),
+    h(
+      'div',
+      { class: 'shelf-controls' },
+      h('label', { class: 'shelf-control filter-control', for: 'filter-input' }, 'Filter', filterInput),
+      h('label', { class: 'shelf-control group-control', for: 'group-select' }, 'Group', groupSelect),
+    ),
+  )
+  const noMatchesText = h('p', {})
+  const noMatches = h(
+    'div',
+    { class: 'no-matches', hidden: true },
+    noMatchesText,
+    h('button', { type: 'button', class: 'button', onclick: () => clearFilter(true) }, icon(icons.close), 'Clear filter'),
   )
   /** Holds one grid of cards, or one section per author. */
   const list = h('div', { class: 'shelf-books' })
@@ -173,6 +207,7 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       queueSection,
       toolbar,
       list,
+      noMatches,
       empty,
       progressTools,
     ),
@@ -293,6 +328,11 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
 
   async function render() {
     books = await store.listBooks()
+    draw()
+  }
+
+  /** Shows the books: Up next, then the shelf with the filter applied. */
+  function draw() {
     const focused = focusedControl()
     for (const url of coverUrls.splice(0)) URL.revokeObjectURL(url)
 
@@ -300,9 +340,11 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     queueList.replaceChildren(...queued.map((book, i) => queueItem(book, i, queued.length)))
     queueSection.hidden = queued.length === 0
 
+    const query = filterInput.value.trim()
+    const shown = filterBooks(books, query)
     if (grouping === 'author') {
       list.replaceChildren(
-        ...groupByAuthor(books).map((group, i) =>
+        ...groupByAuthor(shown).map((group, i) =>
           h(
             'section',
             { class: 'author-group', 'aria-labelledby': `author-${i}` },
@@ -312,13 +354,47 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
         ),
       )
     } else {
-      list.replaceChildren(grid(books, 'all-books-heading'))
+      list.replaceChildren(grid(shown, 'all-books-heading'))
     }
-    list.hidden = books.length === 0
+    filterCount.textContent = query ? `(${shown.length} of ${books.length})` : ''
+    noMatchesText.textContent = `No books match “${query}”.`
+    noMatches.hidden = !query || shown.length > 0 || books.length === 0
+    list.hidden = shown.length === 0
     toolbar.hidden = books.length === 0
     empty.hidden = books.length > 0
     progressTools.hidden = books.length === 0
     if (focused && !element.contains(document.activeElement)) element.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
+  }
+
+  let filterTimer: ReturnType<typeof setTimeout> | undefined
+  let announceTimer: ReturnType<typeof setTimeout> | undefined
+  const allBooks = () => `Showing all ${books.length} ${books.length === 1 ? 'book' : 'books'}.`
+
+  /** Redraws shortly after typing (so a big shelf isn't rebuilt on every key), and says the count once typing stops. */
+  function filterChanged() {
+    savedFilter = filterInput.value
+    clearTimeout(filterTimer)
+    clearTimeout(announceTimer)
+    filterTimer = setTimeout(() => {
+      draw()
+      announceTimer = setTimeout(() => {
+        const query = filterInput.value.trim()
+        if (!query) return announce(allBooks())
+        const n = filterBooks(books, query).length
+        announce(n ? `${n} ${n === 1 ? 'book matches' : 'books match'}.` : 'No books match.')
+      }, 700)
+    }, 120)
+  }
+
+  /** Empties the filter. From the "Clear filter" button, focus moves to the filter box. */
+  function clearFilter(focusInput: boolean) {
+    filterInput.value = ''
+    savedFilter = ''
+    clearTimeout(filterTimer)
+    clearTimeout(announceTimer)
+    draw()
+    announce(allBooks())
+    if (focusInput) filterInput.focus()
   }
 
   /** Says the server can't be reached, or clears that once it can. */
@@ -762,6 +838,8 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     focus: () => addButton.focus({ preventScroll: true }),
     dispose() {
       stopped.abort()
+      clearTimeout(filterTimer)
+      clearTimeout(announceTimer)
       document.removeEventListener('dragenter', onDragEnter)
       document.removeEventListener('dragover', onDragOver)
       document.removeEventListener('dragleave', onDragLeave)

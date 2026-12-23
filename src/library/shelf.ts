@@ -101,6 +101,37 @@ export function groupByAuthor(books: BookRecord[]): AuthorGroup[] {
   return result.map(({ author, books }) => ({ author, books }))
 }
 
+/** Text for matching: no case, accents or apostrophes, and other punctuation as spaces. */
+export const foldText = (text: string) =>
+  text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLocaleLowerCase()
+    .replace(/['’‘`]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+
+/**
+ * The books whose title or author has every word of the query, in any
+ * order, ignoring case, accents and punctuation: "rowling azkaban" finds
+ * "Harry Potter and the Prisoner of Azkaban" by J. K. Rowling. A word may
+ * also span spaces, so "jk" or "jrr" finds initials written with dots.
+ * An empty query keeps every book.
+ */
+export function filterBooks(books: BookRecord[], query: string): BookRecord[] {
+  // Single letters in a row are initials: "j. k." looks for "jk", not any j and any k.
+  const words = foldText(query)
+    .replace(/(?<![\p{L}\p{N}])\p{L}(?: \p{L}(?![\p{L}\p{N}]))+/gu, initials => initials.replace(/ /g, ''))
+    .split(' ')
+    .filter(Boolean)
+  if (!words.length) return books
+  return books.filter(book => {
+    const text = foldText([book.title, book.author, book.author && nameFirst(book.author)].filter(Boolean).join(' '))
+    const joined = text.replace(/ /g, '')
+    return words.every(word => text.includes(word) || joined.includes(word))
+  })
+}
+
 /** The queued books, in queue order. */
 export function upNext(books: BookRecord[]): BookRecord[] {
   return books.filter(b => typeof b.queue === 'number').sort((a, b) => a.queue! - b.queue!)

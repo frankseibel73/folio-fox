@@ -133,3 +133,50 @@ test('matches spellings of an author, and edits details to fix the rest', async 
   await expect(titlesIn(page, 'J.R.R. Tolkien')).toHaveText(['The Hobbit, or There and Back Again', 'The Silmarillion'])
   expect(problems).toEqual([])
 })
+
+test('filters the shelf by title or author', async ({ page, problems }) => {
+  await addBooks(page, [
+    pdfFile('a.pdf', { title: 'Prisoner of Azkaban', author: 'J. K. Rowling', pages: numberedPages(1) }),
+    pdfFile('b.pdf', { title: 'Chamber of Secrets', author: 'J. K. Rowling', pages: numberedPages(1) }),
+    pdfFile('c.pdf', { title: 'The Two Towers', author: 'J. R. R. Tolkien', pages: numberedPages(1) }),
+  ])
+  await expect(page.locator('.book-card')).toHaveCount(3)
+  const filter = page.getByRole('searchbox', { name: 'Filter' })
+
+  await filter.fill('rowling')
+  await expect(page.locator('.book-card')).toHaveCount(2)
+  await expect(page.locator('.book-card').filter({ hasText: 'Two Towers' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'All books (2 of 3)' })).toBeVisible()
+  await expect(page.locator('#announcer')).toHaveText('2 books match.')
+
+  await filter.fill('rowling azkaban')
+  await expect(page.locator('.book-card')).toHaveCount(1)
+  await expect(page.locator('.book-card')).toContainText('Prisoner of Azkaban')
+
+  // Grouping shows only the matching books too.
+  await page.getByLabel('Group').selectOption('author')
+  await expect(page.locator('.author-group h3')).toHaveText(['J. K. Rowling'])
+
+  // It's kept while reading a book.
+  await page.getByRole('link', { name: /Prisoner of Azkaban/ }).click()
+  await expect(page.locator('.reader')).toBeVisible()
+  await page.getByRole('link', { name: 'Back to library' }).click()
+  await expect(filter).toHaveValue('rowling azkaban')
+  await expect(page.locator('.book-card')).toHaveCount(1)
+
+  await filter.fill('dickens')
+  await expect(page.locator('.book-card')).toHaveCount(0)
+  await expect(page.getByText('No books match “dickens”.')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filter' }).click()
+  await expect(filter).toBeFocused()
+  await expect(filter).toHaveValue('')
+  await expect(page.locator('.book-card')).toHaveCount(3)
+  await expect(page.locator('#announcer')).toHaveText('Showing all 3 books.')
+
+  await filter.fill('towers')
+  await expect(page.locator('.book-card')).toHaveCount(1)
+  await filter.press('Escape')
+  await expect(filter).toHaveValue('')
+  await expect(page.locator('.book-card')).toHaveCount(3)
+  expect(problems).toEqual([])
+})

@@ -22,6 +22,12 @@ desktop and phone screens.
   (both after a confirmation). With a library folder, removing takes the book off the
   shelf but leaves its file in the folder; adding the file in the app again brings it
   back.
+- **Filter:** type in the Filter box above the shelf to show only books whose title or
+  author has every word you type, in any order: "rowling azkaban" finds one book.
+  Case, accents and punctuation don't matter, and "jk" or "j.k." finds "J. K.
+  Rowling". It works with grouping, shows how many books match, and stays while you
+  read a book. Esc or "Clear filter" empties it. Up next always shows every queued
+  book.
 - **Edit details:** correct a book's title or author, for example a misspelt author
   that grouping can't match. The change is stored in the library only; the file is
   untouched, and "Use the book's details" brings the file's details back.
