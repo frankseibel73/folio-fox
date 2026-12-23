@@ -20,12 +20,14 @@ screen, on desktop and phone screens.
 - **Reading:** turn pages with buttons, the keyboard or a swipe. There's a table of
   contents, a progress bar you can drag, and Folio Fox reopens each book where you left
   off.
-- **Progress file:** export your reading progress to a small JSON file, and import it
-  to restore it, in this browser or another one. Books are matched by their file's
-  SHA-256, so the import finds the same files wherever they were added. For each book
-  the newer position wins, so importing an old file never undoes newer reading, and a
-  cleared book stays cleared. Settings, the Up next queue and the books themselves
-  aren't in the file.
+- **Progress file:** export your reading progress and your Up next list to a small
+  JSON file, and import it to restore them, in this browser or another one. Books are
+  matched by their file's SHA-256, so the import finds the same files wherever they
+  were added. For each book the newer position wins, so importing an old file never
+  undoes newer reading, and a cleared book stays cleared. The Up next list is taken as
+  a whole if the file's is newer; books queued here that the exporting library didn't
+  have stay queued. Settings, edited details and the books themselves aren't in the
+  file.
 - **EPUB:** text size from 70% to 200%, and light, sepia and dark themes.
 - **PDF:** zoom, fit to width and fit to page. Only the pages near the screen are drawn,
   so large PDFs stay light on memory.

@@ -7,6 +7,7 @@ import { importFiles, summarize, type MetadataReader } from './import.ts'
 import {
   exportProgress,
   importProgress,
+  isEmptyExport,
   ProgressFileError,
   progressBlob,
   progressFileName,
@@ -113,8 +114,8 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     h(
       'p',
       {},
-      'Save your place in every book to a file. Import it to restore your progress after clearing this browser’s data, ' +
-        'or in another browser or on another device that has the same books.',
+      'Save your place in every book, and your Up next list, to a file. Import it to restore them after clearing this ' +
+        'browser’s data, or in another browser or on another device that has the same books.',
     ),
     h('div', { class: 'progress-actions' }, exportButton, importButton, progressInput),
   )
@@ -481,8 +482,8 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
 
   async function exportFile() {
     const file = await exportProgress(store)
-    if (!file.books.length) {
-      showMessage('Nothing to export yet', 'You haven’t started any of your books, so there is no progress to save.')
+    if (isEmptyExport(file)) {
+      showMessage('Nothing to export yet', 'You haven’t started any of your books or added any to Up next, so there is nothing to save.')
       return
     }
     const url = URL.createObjectURL(progressBlob(file))
@@ -492,7 +493,11 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
     const n = file.books.length
-    announce(`Exported your progress in ${n} ${n === 1 ? 'book' : 'books'}.`)
+    const queued = file.queue?.books.length ?? 0
+    announce(
+      `Exported your progress in ${n} ${n === 1 ? 'book' : 'books'}` +
+        (queued ? ` and ${queued} ${queued === 1 ? 'book' : 'books'} in Up next.` : '.'),
+    )
   }
 
   async function importFile(file: File) {
@@ -520,8 +525,8 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
               'p',
               {},
               missing.length === 1
-                ? 'Add this book, then import the file again to pick up your place in it:'
-                : 'Add these books, then import the file again to pick up your place in them:',
+                ? 'Add this book, then import the file again to include it:'
+                : 'Add these books, then import the file again to include them:',
             ),
             h(
               'ul',

@@ -134,6 +134,8 @@ export function parseSettings(value: unknown): Settings {
 
 const VERSION = 1
 const SETTINGS_KEY = 'settings'
+/** In the settings store: when the Up next queue last changed. */
+const QUEUE_KEY = 'queue'
 
 const request = <T>(req: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -200,9 +202,12 @@ export interface Store {
   updateDetails(bookId: string, details: { title: string; author?: string } | 'reset'): Promise<BookRecord | undefined>
   /**
    * Sets the "Up next" queue to these books, in this order. Books not listed
-   * leave the queue; ids of books that no longer exist are ignored.
+   * leave the queue; ids of books that no longer exist are ignored. `when`
+   * records when the queue changed (now, or an imported queue's time).
    */
-  setQueue(bookIds: string[]): Promise<void>
+  setQueue(bookIds: string[], when?: number): Promise<void>
+  /** When the queue last changed, or 0 if it never has. */
+  getQueueUpdatedAt(): Promise<number>
   /** Every saved position (null where it was cleared), with when it was saved. */
   listPositions(): Promise<PositionRecord[]>
   /**
@@ -223,7 +228,7 @@ interface StoredPosition {
   updatedAt?: unknown
 }
 
-const updatedAt = (record: StoredPosition) =>
+const updatedAt = (record: { updatedAt?: unknown }) =>
   typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) ? record.updatedAt : 0
 
 /** Leaves out properties set to undefined, so a stored record has no empty fields. */
@@ -325,8 +330,15 @@ export function createStore(name = 'folio-fox'): Store {
       return reviveBook(updated)
     },
 
-    async setQueue(bookIds) {
-      const t = await tx(['books'], 'readwrite')
+    async getQueueUpdatedAt() {
+      const t = await tx(['settings'], 'readonly')
+      const record = await request(t.objectStore('settings').get(QUEUE_KEY) as IDBRequest<{ updatedAt?: unknown } | undefined>)
+      return record ? updatedAt(record) : 0
+    },
+
+    async setQueue(bookIds, when = Date.now()) {
+      const t = await tx(['books', 'settings'], 'readwrite')
+      t.objectStore('settings').put({ updatedAt: when }, QUEUE_KEY)
       const books = t.objectStore('books')
       const order = new Map<string, number>()
       for (const id of bookIds) if (!order.has(id)) order.set(id, order.size)

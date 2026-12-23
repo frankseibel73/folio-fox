@@ -4,6 +4,7 @@ import { createStore, type BookRecord, type Store } from '../src/storage/db.ts'
 import {
   exportProgress,
   importProgress,
+  isEmptyExport,
   MAX_PROGRESS_FILE_SIZE,
   parseProgressFile,
   progressBlob,
@@ -95,7 +96,7 @@ describe('importing progress', () => {
     await to.addBook(here, blob())
     await from.savePosition(there.id, pdf(7, 0.6), 5000)
 
-    expect(await roundTrip(from, to)).toEqual({ updated: 1, unchanged: 0, missing: [], skipped: 0 })
+    expect(await roundTrip(from, to)).toEqual({ updated: 1, unchanged: 0, queueUpdated: false, missing: [], skipped: 0 })
     expect(await to.getPosition(here.id)).toEqual(pdf(7, 0.6))
     expect((await to.getBook(here.id))?.progress).toBe(0.6)
   })
@@ -106,13 +107,13 @@ describe('importing progress', () => {
     await store.addBook(b, blob())
     await store.savePosition(b.id, pdf(9, 0.9), 5000)
 
-    const older = await importProgress(store, { entries: [entry({ updatedAt: 4000 })], skipped: 0 })
+    const older = await importProgress(store, { entries: [entry({ updatedAt: 4000 })], skipped: 0, library: new Set<string>() })
     expect(older).toMatchObject({ updated: 0, unchanged: 1 })
-    const same = await importProgress(store, { entries: [entry({ updatedAt: 5000 })], skipped: 0 })
+    const same = await importProgress(store, { entries: [entry({ updatedAt: 5000 })], skipped: 0, library: new Set<string>() })
     expect(same).toMatchObject({ updated: 0, unchanged: 1 })
     expect(await store.getPosition(b.id)).toEqual(pdf(9, 0.9))
 
-    const newer = await importProgress(store, { entries: [entry({ updatedAt: 6000 })], skipped: 0 })
+    const newer = await importProgress(store, { entries: [entry({ updatedAt: 6000 })], skipped: 0, library: new Set<string>() })
     expect(newer).toMatchObject({ updated: 1, unchanged: 0 })
     expect(await store.getPosition(b.id)).toEqual(pdf(5, 0.5))
   })
@@ -123,11 +124,11 @@ describe('importing progress', () => {
     await store.addBook(b, blob())
     await store.savePosition(b.id, pdf(9, 0.9), 5000)
 
-    await importProgress(store, { entries: [entry({ position: null, updatedAt: 6000 })], skipped: 0 })
+    await importProgress(store, { entries: [entry({ position: null, updatedAt: 6000 })], skipped: 0, library: new Set<string>() })
     expect(await store.getPosition(b.id)).toBeNull()
     expect((await store.getBook(b.id))?.progress).toBeUndefined()
 
-    const stale = await importProgress(store, { entries: [entry({ updatedAt: 5500 })], skipped: 0 })
+    const stale = await importProgress(store, { entries: [entry({ updatedAt: 5500 })], skipped: 0, library: new Set<string>() })
     expect(stale).toMatchObject({ updated: 0, unchanged: 1 })
     expect(await store.getPosition(b.id)).toBeNull()
   })
@@ -143,8 +144,9 @@ describe('importing progress', () => {
         entry({ sha256: sha('e'), title: 'Apple' }),
       ],
       skipped: 0,
+      library: new Set<string>(),
     })
-    expect(summary).toEqual({ updated: 1, unchanged: 0, missing: ['Apple', 'Zebra'], skipped: 0 })
+    expect(summary).toEqual({ updated: 1, unchanged: 0, queueUpdated: false, missing: ['Apple', 'Zebra'], skipped: 0 })
     expect((await store.listBooks())[0].progress).toBe(0.8)
   })
 
@@ -152,18 +154,19 @@ describe('importing progress', () => {
     const store = newStore()
     const b = book({ format: 'epub' })
     await store.addBook(b, blob())
-    const summary = await importProgress(store, { entries: [entry()], skipped: 0 })
+    const summary = await importProgress(store, { entries: [entry()], skipped: 0, library: new Set<string>() })
     expect(summary).toMatchObject({ updated: 0, skipped: 1 })
     expect(await store.getPosition(b.id)).toBeNull()
   })
 
   it('summarises the result in a sentence', () => {
-    expect(summarizeImport({ updated: 2, unchanged: 1, missing: ['X'], skipped: 1 })).toBe(
+    expect(summarizeImport({ updated: 2, unchanged: 1, queueUpdated: false, missing: ['X'], skipped: 1 })).toBe(
       'Updated your progress in 2 books. 1 book was already up to date here. 1 book is not in this library. 1 damaged entry was skipped.',
     )
-    expect(summarizeImport({ updated: 0, unchanged: 3, missing: [], skipped: 0 })).toBe(
-      'No progress was updated. 3 books were already up to date here.',
+    expect(summarizeImport({ updated: 0, unchanged: 3, queueUpdated: false, missing: [], skipped: 0 })).toBe(
+      'Nothing was updated. 3 books were already up to date here.',
     )
+    expect(summarizeImport({ updated: 0, unchanged: 0, queueUpdated: true, missing: [], skipped: 0 })).toBe('Updated your Up next list.')
   })
 })
 
@@ -213,5 +216,123 @@ describe('reading an untrusted progress file', () => {
     expect(entries[0].title).toBe('x'.repeat(300))
     expect(entries[0].position).toEqual({ kind: 'pdf', page: 2, offset: 1, fraction: 0 })
     expect(parseProgressFile({ ...valid, books: [{ ...entry(), title: 42 }] }).entries[0].title).toBe('Untitled')
+  })
+})
+
+describe('the Up next queue in the file', () => {
+  /** A library with books titled by letter, each with the SHA-256 'x' repeated. */
+  async function library(...letters: string[]) {
+    const store = newStore()
+    const ids: Record<string, string> = {}
+    for (const l of letters) {
+      const record = book({ id: `${l}-${n}`, title: l.toUpperCase(), sha256: sha(l) })
+      await store.addBook(record, blob())
+      ids[l] = record.id
+    }
+    const queue = async () => (await store.listBooks()).filter(b => b.queue !== undefined).sort((a, b) => a.queue! - b.queue!).map(b => b.title)
+    return { store, ids, queue }
+  }
+  const viaFile = async (file: Awaited<ReturnType<typeof exportProgress>>) =>
+    readProgressFile(new Blob([JSON.stringify(file)]))
+
+  it('exports the queue in order, once it has been used', async () => {
+    const { store, ids } = await library('a', 'b', 'c')
+    expect((await exportProgress(store)).queue).toBeUndefined()
+    expect(isEmptyExport(await exportProgress(store))).toBe(true)
+
+    await store.setQueue([ids.c, ids.a], 7000)
+    const file = await exportProgress(store)
+    expect(file.queue).toEqual({ updatedAt: 7000, books: [{ sha256: sha('c'), title: 'C' }, { sha256: sha('a'), title: 'A' }] })
+    expect(file.library).toEqual([sha('a'), sha('b'), sha('c')])
+    expect(isEmptyExport(file)).toBe(false)
+
+    // An emptied queue is still exported: emptying it is a change too.
+    await store.setQueue([], 8000)
+    expect((await exportProgress(store)).queue).toEqual({ updatedAt: 8000, books: [] })
+  })
+
+  it('restores the queue into a library that never used it', async () => {
+    const there = await library('a', 'b', 'c')
+    await there.store.setQueue([there.ids.b, there.ids.c, there.ids.a], 5000)
+    const here = await library('a', 'b', 'c')
+
+    const summary = await importProgress(here.store, await viaFile(await exportProgress(there.store)))
+    expect(summary).toMatchObject({ queueUpdated: true, missing: [] })
+    expect(await here.queue()).toEqual(['B', 'C', 'A'])
+    expect(await here.store.getQueueUpdatedAt()).toBe(5000)
+    expect(summarizeImport(summary)).toBe('Updated your Up next list.')
+
+    // Taking it again changes nothing.
+    expect(await importProgress(here.store, await viaFile(await exportProgress(there.store)))).toMatchObject({ queueUpdated: false })
+  })
+
+  it('keeps the newer queue', async () => {
+    const there = await library('a', 'b')
+    await there.store.setQueue([there.ids.a, there.ids.b], 5000)
+    const file = await viaFile(await exportProgress(there.store))
+
+    const here = await library('a', 'b')
+    await here.store.setQueue([here.ids.b], 6000)
+    expect(await importProgress(here.store, file)).toMatchObject({ queueUpdated: false })
+    expect(await here.queue()).toEqual(['B'])
+
+    await here.store.setQueue([here.ids.b], 4000)
+    expect(await importProgress(here.store, file)).toMatchObject({ queueUpdated: true })
+    expect(await here.queue()).toEqual(['A', 'B'])
+  })
+
+  it('drops books the other library took off, but keeps books it does not have', async () => {
+    // There: has a, b, c; queued a, then took b off.
+    const there = await library('a', 'b', 'c')
+    await there.store.setQueue([there.ids.a], 9000)
+    // Here: has a, b, d; queued b and d earlier.
+    const here = await library('a', 'b', 'd')
+    await here.store.setQueue([here.ids.b, here.ids.d], 1000)
+
+    await importProgress(here.store, await viaFile(await exportProgress(there.store)))
+    // b was taken off there; d is unknown there, so it stays.
+    expect(await here.queue()).toEqual(['A', 'D'])
+  })
+
+  it('lists queued books that are missing, and picks them up once added', async () => {
+    const there = await library('a', 'b')
+    await there.store.setQueue([there.ids.b, there.ids.a], 5000)
+    const file = await viaFile(await exportProgress(there.store))
+
+    const here = await library('a')
+    expect(await importProgress(here.store, file)).toMatchObject({ queueUpdated: true, missing: ['B'] })
+    expect(await here.queue()).toEqual(['A'])
+
+    // Add the missing book and import the same file again.
+    await here.store.addBook(book({ id: 'b-here', title: 'B', sha256: sha('b') }), blob())
+    expect(await importProgress(here.store, file)).toMatchObject({ queueUpdated: true, missing: [] })
+    expect(await here.queue()).toEqual(['B', 'A'])
+  })
+
+  it('leaves the queue alone for a file without one', async () => {
+    const here = await library('a')
+    await here.store.setQueue([here.ids.a], 5000)
+    const old = { kind: 'folio-fox-progress', version: 1, exportedAt: '2026-01-01T00:00:00Z', books: [] }
+    expect(await importProgress(here.store, await readProgressFile(new Blob([JSON.stringify(old)])))).toMatchObject({
+      queueUpdated: false,
+      skipped: 0,
+    })
+    expect(await here.queue()).toEqual(['A'])
+  })
+
+  it('checks the queue and library lists', () => {
+    const base = { kind: 'folio-fox-progress', version: 1, books: [] }
+    expect(parseProgressFile({ ...base, queue: 'nope' })).toMatchObject({ queue: undefined, skipped: 1 })
+    expect(parseProgressFile({ ...base, queue: { updatedAt: -5, books: [] } })).toMatchObject({ queue: undefined, skipped: 1 })
+    expect(parseProgressFile({ ...base, queue: { updatedAt: 5, books: {} } })).toMatchObject({ queue: undefined, skipped: 1 })
+
+    const parsed = parseProgressFile({
+      ...base,
+      queue: { updatedAt: 5, books: [{ sha256: sha('a'), title: ' A ' }, null, { sha256: 'bad' }, { sha256: sha('a') }, { sha256: sha('b'), title: 7 }] },
+      library: [sha('a'), 'bad', 42, sha('b')],
+    })
+    expect(parsed.queue).toEqual({ updatedAt: 5, books: [{ sha256: sha('a'), title: 'A' }, { sha256: sha('b'), title: 'Untitled' }] })
+    expect(parsed.skipped).toBe(2)
+    expect([...parsed.library]).toEqual([sha('a'), sha('b')])
   })
 })

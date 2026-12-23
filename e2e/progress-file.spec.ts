@@ -20,6 +20,10 @@ test('exports progress to a file and imports it back after the book was re-added
   await page.keyboard.press('End')
   await expect(progressText(page)).toContainText('Page 10 of 10')
   await page.getByRole('link', { name: 'Back to library' }).click()
+  await bookAction(page, 'Field Guide', 'Add to Up next')
+  await bookAction(page, 'Unread', 'Add to Up next')
+  const queue = page.getByRole('region', { name: 'Up next' }).locator('.book-title')
+  await expect(queue).toHaveText(['Field Guide', 'Unread'])
 
   const [download] = await Promise.all([page.waitForEvent('download'), tools.getByRole('button', { name: 'Export progress' }).click()])
   expect(download.suggestedFilename()).toMatch(/^folio-fox-progress-\d{4}-\d{2}-\d{2}\.json$/)
@@ -30,12 +34,15 @@ test('exports progress to a file and imports it back after the book was re-added
   expect(exported).toMatchObject({ kind: 'folio-fox-progress', version: 1 })
   expect(exported.books).toHaveLength(1)
   expect(exported.books[0]).toMatchObject({ title: 'Field Guide', format: 'pdf', position: { kind: 'pdf', page: 10 } })
+  expect(exported.queue.books.map((b: { title: string }) => b.title)).toEqual(['Field Guide', 'Unread'])
+  expect(exported.library).toHaveLength(2)
 
   // Remove the book and add it again: a new record without progress.
   await bookAction(page, 'Field Guide', 'Remove book')
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await addBooks(page, [guide])
-  await expect(page.getByRole('link', { name: /Field Guide/ })).toContainText('not started')
+  await expect(page.locator('.book-card').getByRole('link', { name: /Field Guide/ })).toContainText('not started')
+  await expect(queue).toHaveText(['Unread'])
 
   // Import the file, plus a book this library doesn't have.
   exported.books.push({ ...exported.books[0], sha256: 'f'.repeat(64), title: 'Missing Book' })
@@ -45,13 +52,14 @@ test('exports progress to a file and imports it back after the book was re-added
     buffer: Buffer.from(JSON.stringify(exported)),
   })
   const dialog = page.getByRole('dialog', { name: 'Progress imported' })
-  await expect(dialog).toContainText('Updated your progress in 1 book. 1 book is not in this library.')
+  await expect(dialog).toContainText('Updated your progress in 1 book. Updated your Up next list. 1 book is not in this library.')
   await expect(dialog.getByRole('listitem')).toHaveText(['Missing Book'])
   await dialog.getByRole('button', { name: 'OK', exact: true }).click()
   await expect(tools.getByRole('button', { name: 'Import progress' })).toBeFocused()
   await expect(page.locator('.book-progress')).toHaveText('100%')
+  await expect(queue).toHaveText(['Field Guide', 'Unread'])
 
-  await openBook(page, /Field Guide/)
+  await page.locator('.book-card').getByRole('link', { name: /Field Guide/ }).click()
   await expect(progressText(page)).toContainText('Page 10 of 10')
   expect(problems).toEqual([])
 })
