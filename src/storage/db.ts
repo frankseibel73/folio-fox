@@ -155,6 +155,13 @@ function open(name: string): Promise<IDBDatabase> {
   })
 }
 
+export interface PositionRecord {
+  bookId: string
+  /** Null when the progress was cleared. */
+  position: ReadingPosition | null
+  updatedAt: number
+}
+
 export interface Store {
   addBook(book: BookRecord, file: Blob): Promise<void>
   listBooks(): Promise<BookRecord[]>
@@ -163,13 +170,39 @@ export interface Store {
   getFile(id: string): Promise<Blob | undefined>
   markOpened(id: string, when?: number): Promise<void>
   removeBook(id: string): Promise<void>
-  /** Forgets the reading position, so the book opens at the start again. */
-  clearPosition(bookId: string): Promise<void>
+  /**
+   * Forgets the reading position, so the book opens at the start again. It
+   * leaves a dated "cleared" record, so a merge from an older export won't
+   * bring the position back.
+   */
+  clearPosition(bookId: string, when?: number): Promise<void>
+  /** Every saved position (null where it was cleared), with when it was saved. */
+  listPositions(): Promise<PositionRecord[]>
+  /**
+   * Takes a position (or a clear) from elsewhere if it is newer than the one
+   * stored. Returns true if it was taken.
+   */
+  mergePosition(bookId: string, position: ReadingPosition | null, updatedAt: number): Promise<boolean>
   getPosition(bookId: string): Promise<ReadingPosition | null>
   savePosition(bookId: string, position: ReadingPosition, when?: number): Promise<void>
   getSettings(): Promise<Settings>
   saveSettings(settings: Settings): Promise<void>
   close(): Promise<void>
+}
+
+interface StoredPosition {
+  bookId: string
+  position?: unknown
+  updatedAt?: unknown
+}
+
+const updatedAt = (record: StoredPosition) =>
+  typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) ? record.updatedAt : 0
+
+/** The book record with its progress set from a position, or removed for null. */
+function withProgress(book: BookRecord, position: ReadingPosition | null): BookRecord {
+  const { progress: _, ...rest } = book
+  return position ? { ...rest, progress: position.fraction } : rest
 }
 
 export function createStore(name = 'folio-fox'): Store {
@@ -224,16 +257,36 @@ export function createStore(name = 'folio-fox'): Store {
       await finished(t)
     },
 
-    async clearPosition(bookId) {
+    async clearPosition(bookId, when = Date.now()) {
       const t = await tx(['books', 'positions'], 'readwrite')
       const books = t.objectStore('books')
-      t.objectStore('positions').delete(bookId)
       const book = await request(books.get(bookId) as IDBRequest<BookRecord | undefined>)
       if (book) {
-        const { progress: _, ...rest } = book
-        books.put(rest)
+        t.objectStore('positions').put({ bookId, position: null, updatedAt: when })
+        books.put(withProgress(book, null))
       }
       await finished(t)
+    },
+
+    async listPositions() {
+      const t = await tx(['positions'], 'readonly')
+      const records = await request(t.objectStore('positions').getAll() as IDBRequest<StoredPosition[]>)
+      return records.map(r => ({ bookId: r.bookId, position: parsePosition(r.position), updatedAt: updatedAt(r) }))
+    },
+
+    async mergePosition(bookId, position, when) {
+      const t = await tx(['books', 'positions'], 'readwrite')
+      const books = t.objectStore('books')
+      const positions = t.objectStore('positions')
+      const book = await request(books.get(bookId) as IDBRequest<BookRecord | undefined>)
+      const current = await request(positions.get(bookId) as IDBRequest<StoredPosition | undefined>)
+      const newer = Number.isFinite(when) && (!current || when > updatedAt(current))
+      if (book && newer) {
+        positions.put({ bookId, position, updatedAt: when })
+        books.put(withProgress(book, position))
+      }
+      await finished(t)
+      return Boolean(book && newer)
     },
 
     async removeBook(id) {

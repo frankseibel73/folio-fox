@@ -11,6 +11,11 @@ screen, on desktop and phone screens.
 - **Reading:** turn pages with buttons, the keyboard or a swipe. There's a table of
   contents, a progress bar you can drag, and Folio Fox reopens each book where you left
   off.
+- **Progress file:** export your reading progress to a small JSON file, and import it
+  to restore it, in this browser or another one. Books are matched by their file's
+  SHA-256, so the import finds the same files wherever they were added. For each book
+  the newer position wins, so importing an old file never undoes newer reading, and a
+  cleared book stays cleared. Settings and the books themselves aren't in the file.
 - **EPUB:** text size from 70% to 200%, and light, sepia and dark themes.
 - **PDF:** zoom, fit to width and fit to page. Only the pages near the screen are drawn,
   so large PDFs stay light on memory.
@@ -147,7 +152,7 @@ src/
   main.ts              routes between the library and the reader
   errors.ts            the messages for bad files
   storage/db.ts        IndexedDB: books, files, positions, settings
-  library/             library view, import, file type detection
+  library/             library view, import, file type detection, progress file
   reader/              reader shell (toolbars, contents, keys, progress), positions, swipes
   pdf/                 pdf.js loading, metadata, lazy page layout and rendering
   epub/                foliate-js setup, sanitiser, sandbox check, DRM check, themes
@@ -166,7 +171,11 @@ password-protected PDFs are refused with a message.
 
 **Storage**
 - Books live only in this browser's storage. Clearing the site's data, or uninstalling
-  the browser, deletes them and your reading positions. There's no export or backup.
+  the browser, deletes them and your reading positions. Export your progress to keep
+  it; the books themselves have to be added again from your own copies.
+- Exporting and importing progress is manual: the file is only as current as your
+  last export. Positions match only the identical file: another edition, or the same
+  book from another source, counts as a different book.
 - Folio Fox asks the browser to keep its storage persistent. A browser that refuses,
   or a phone low on space, may still evict it.
 - Importing reads the whole file into memory once, to fingerprint it and spot

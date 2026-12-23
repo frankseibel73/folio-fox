@@ -38,7 +38,7 @@ export const test = base.extend<{ problems: string[] }>({
 })
 
 export async function addBooks(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
-  await page.locator('input[type=file]').setInputFiles(files)
+  await page.locator('.app-header input[type=file]').setInputFiles(files)
 }
 
 export async function openBook(page: Page, title: string | RegExp) {

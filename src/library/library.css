@@ -278,3 +278,25 @@
   background: var(--surface);
   color: var(--ink);
 }
+
+.progress-tools {
+  max-width: 44rem;
+  margin-top: 3rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.progress-tools h2 {
+  margin: 0 0 0.4rem;
+  color: var(--ink);
+  font: 600 1.05rem/1.3 var(--font-serif);
+}
+.progress-tools p {
+  margin: 0 0 0.9rem;
+}
+.progress-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}

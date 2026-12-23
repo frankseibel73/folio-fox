@@ -4,6 +4,16 @@ import { progressLabel } from '../reader/position.ts'
 import { announce, h, icon } from '../ui/dom.ts'
 import * as icons from '../ui/icons.ts'
 import { importFiles, summarize, type MetadataReader } from './import.ts'
+import {
+  exportProgress,
+  importProgress,
+  ProgressFileError,
+  progressBlob,
+  progressFileName,
+  readProgressFile,
+  summarizeImport,
+  type ImportSummary,
+} from './progress-file.ts'
 
 export interface View {
   element: HTMLElement
@@ -54,6 +64,38 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
   )
   const dialog = h('dialog', { 'aria-labelledby': 'remove-heading', 'aria-describedby': 'remove-text' })
 
+  const progressInput = h('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    class: 'visually-hidden',
+    tabindex: -1,
+    'aria-hidden': 'true',
+  })
+  const exportButton = h(
+    'button',
+    { type: 'button', class: 'button', onclick: () => void exportFile() },
+    icon(icons.download),
+    'Export progress',
+  )
+  const importButton = h(
+    'button',
+    { type: 'button', class: 'button', onclick: () => progressInput.click() },
+    icon(icons.upload),
+    'Import progress',
+  )
+  const progressTools = h(
+    'section',
+    { class: 'progress-tools', 'aria-labelledby': 'progress-heading', hidden: true },
+    h('h2', { id: 'progress-heading' }, 'Reading progress'),
+    h(
+      'p',
+      {},
+      'Save your place in every book to a file. Import it to restore your progress after clearing this browser’s data, ' +
+        'or in another browser or on another device that has the same books.',
+    ),
+    h('div', { class: 'progress-actions' }, exportButton, importButton, progressInput),
+  )
+
   const element = h(
     'div',
     { class: 'library' },
@@ -72,6 +114,7 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       busyNote,
       list,
       empty,
+      progressTools,
     ),
     dropOverlay,
     dialog,
@@ -144,6 +187,7 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     list.replaceChildren(...books.map(card))
     list.hidden = books.length === 0
     empty.hidden = books.length > 0
+    progressTools.hidden = books.length === 0
   }
 
   function confirmRemove(book: BookRecord) {
@@ -199,6 +243,74 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     cancel.focus()
   }
 
+  async function exportFile() {
+    const file = await exportProgress(store)
+    if (!file.books.length) {
+      showMessage('Nothing to export yet', 'You haven’t started any of your books, so there is no progress to save.')
+      return
+    }
+    const url = URL.createObjectURL(progressBlob(file))
+    const link = h('a', { href: url, download: progressFileName() })
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    const n = file.books.length
+    announce(`Exported your progress in ${n} ${n === 1 ? 'book' : 'books'}.`)
+  }
+
+  async function importFile(file: File) {
+    let summary: ImportSummary
+    try {
+      summary = await importProgress(store, await readProgressFile(file))
+    } catch (error) {
+      if (!(error instanceof ProgressFileError)) console.warn('Progress import failed', error)
+      const message = error instanceof ProgressFileError ? error.message : 'Something went wrong while reading the file.'
+      showMessage('Progress could not be imported', `“${file.name}”: ${message}`, importButton)
+      return
+    }
+    await render()
+    // The dialog's description reads the summary out, so no separate announcement.
+    const text = summarizeImport(summary)
+    const missing = summary.missing
+    const shown = missing.slice(0, 20)
+    showMessage(
+      'Progress imported',
+      text,
+      importButton,
+      missing.length
+        ? [
+            h(
+              'p',
+              {},
+              missing.length === 1
+                ? 'Add this book, then import the file again to pick up your place in it:'
+                : 'Add these books, then import the file again to pick up your place in them:',
+            ),
+            h(
+              'ul',
+              { class: 'problem-list' },
+              ...shown.map(title => h('li', {}, h('strong', {}, title))),
+              missing.length > shown.length ? h('li', {}, `and ${missing.length - shown.length} more`) : null,
+            ),
+          ]
+        : [],
+    )
+  }
+
+  function showMessage(heading: string, text: string, returnFocus: HTMLElement = exportButton, extra: Node[] = []) {
+    const ok = h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'OK')
+    dialog.replaceChildren(
+      h('h2', { id: 'remove-heading' }, heading),
+      h('p', { id: 'remove-text' }, text),
+      ...extra,
+      h('div', { class: 'dialog-actions' }, ok),
+    )
+    dialog.addEventListener('close', () => returnFocus.focus(), { once: true })
+    dialog.showModal()
+    ok.focus()
+  }
+
   async function add(files: File[]) {
     if (!files.length || busy) return
     busy = true
@@ -228,6 +340,12 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     dialog.showModal()
     ok.focus()
   }
+
+  progressInput.addEventListener('change', () => {
+    const file = progressInput.files?.[0]
+    progressInput.value = ''
+    if (file) void importFile(file)
+  })
 
   fileInput.addEventListener('change', () => {
     const files = Array.from(fileInput.files ?? [])
