@@ -33,7 +33,9 @@ export interface OpenPdf {
 
 export async function openPdf(file: Blob): Promise<OpenPdf> {
   const pdfjs = await loadPdfjs()
-  const base = `${import.meta.env.BASE_URL}pdfjs/`
+  // Absolute, because pdf.js may fetch these from its worker, where a relative
+  // URL would resolve against the worker script instead of the page.
+  const base = new URL(`${import.meta.env.BASE_URL}pdfjs/`, document.baseURI).href
   const task = pdfjs.getDocument({
     // The array is transferred to the pdf.js worker, so the page doesn't keep a second copy.
     data: new Uint8Array(await file.arrayBuffer()),

@@ -24,6 +24,9 @@ const pdfjsAssets = (): Plugin => ({
 })
 
 export default defineConfig({
+  // Relative paths, so the same build works at / and under a sub-path such as
+  // /folio-fox/ behind a reverse proxy.
+  base: './',
   plugins: [devCsp(), pdfjsAssets()],
   build: {
     target: 'es2023',

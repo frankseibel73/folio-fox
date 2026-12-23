@@ -36,6 +36,14 @@ address, the library opens but books can't be added, and Folio Fox says so. Put 
 container behind an HTTPS reverse proxy (Caddy, Traefik, nginx and so on), or reach it
 through an SSH tunnel to `localhost`.
 
+Folio Fox can also live under a sub-path. With nginx, the trailing slashes make nginx
+strip the prefix:
+
+```nginx
+location = /folio-fox { return 301 /folio-fox/; }
+location /folio-fox/ { proxy_pass http://folio-fox:8000/; }
+```
+
 The build in the image runs the unit tests first, so a broken commit never replaces a
 working site.
 
