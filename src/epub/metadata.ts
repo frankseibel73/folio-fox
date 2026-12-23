@@ -20,6 +20,13 @@ export function authorText(author: EpubMetadata['author']): string | undefined {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
+/** The first author's name for sorting ("file-as"), when the book gives one. */
+export function authorSortText(author: EpubMetadata['author']): string | undefined {
+  const first = author == null ? undefined : Array.isArray(author) ? author[0] : author
+  if (!first || typeof first === 'string') return undefined
+  return languageText(first.sortAs ?? null)?.trim() || undefined
+}
+
 /**
  * Re-encodes the cover as a small JPEG. Whatever the file claims the cover
  * is, only something the browser decodes as an image is kept.
@@ -53,6 +60,7 @@ export async function readEpubMetadata(file: Blob): Promise<BookMetadata> {
   try {
     const title = languageText(book.metadata?.title)
     const author = authorText(book.metadata?.author)
+    const authorSort = authorSortText(book.metadata?.author)
     let cover: Blob | undefined
     try {
       const blob = await book.getCover()
@@ -60,7 +68,7 @@ export async function readEpubMetadata(file: Blob): Promise<BookMetadata> {
     } catch (error) {
       console.warn('Could not read the cover of the EPUB', error)
     }
-    return { title, author, cover }
+    return { title, author, authorSort, cover }
   } finally {
     await close()
   }

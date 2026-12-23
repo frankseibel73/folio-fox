@@ -7,8 +7,14 @@ screen, on desktop and phone screens.
 
 - **Library:** add books with the file picker or by dropping them on the page. Covers,
   titles and authors come from the books. Group the shelf by author, or keep it in
-  the order you last read. Each book's "⋯" button adds it to Up next, clears your
-  progress, or removes it (both after a confirmation).
+  the order you last read. Grouping treats spellings of the same name as one author
+  ("J.R.R. Tolkien", "J. R. R. Tolkien", "Tolkien, J. R. R."), and sorts authors by
+  last name, using the EPUB's own sort name where it has one. Each book's "⋯" button
+  adds it to Up next, edits its title and author, clears your progress, or removes it
+  (both after a confirmation).
+- **Edit details:** correct a book's title or author, for example a misspelt author
+  that grouping can't match. The change is stored in the library only; the file is
+  untouched, and "Use the book's details" brings the file's details back.
 - **Up next:** a reading queue at the top of the library. Reorder it with the arrow
   buttons, which also work from the keyboard. Removing a book takes it off the queue.
 - **Reading:** turn pages with buttons, the keyboard or a swipe. There's a table of
@@ -178,6 +184,8 @@ password-protected PDFs are refused with a message.
 - Books live only in this browser's storage. Clearing the site's data, or uninstalling
   the browser, deletes them and your reading positions. Export your progress to keep
   it; the books themselves have to be added again from your own copies.
+- Edited titles and authors are lost if you remove a book and add it again, and aren't
+  in the progress file. Books by several authors form a group of their own.
 - Exporting and importing progress is manual: the file is only as current as your
   last export. Positions match only the identical file: another edition, or the same
   book from another source, counts as a different book.

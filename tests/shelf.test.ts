@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BookRecord } from '../src/storage/db.ts'
-import { groupByAuthor, moveQueued, toggleQueued, upNext } from '../src/library/shelf.ts'
+import { authorKey, authorSortKey, groupByAuthor, moveQueued, nameFirst, toggleQueued, upNext } from '../src/library/shelf.ts'
 
 const book = (id: string, overrides: Partial<BookRecord> = {}): BookRecord => ({
   id,
@@ -23,8 +23,9 @@ describe('grouping by author', () => {
       book('c', { title: 'Middlemarch', author: 'George Eliot' }),
       book('y', { title: 'Blank Author', author: '   ' }),
     ])
-    expect(groups.map(g => g.author)).toEqual(['George Eliot', 'Jane Austen', null])
-    expect(groups.map(g => ids(g.books))).toEqual([['c'], ['a', 'b'], ['x', 'y']])
+    // By last name: Austen before Eliot.
+    expect(groups.map(g => g.author)).toEqual(['Jane Austen', 'George Eliot', null])
+    expect(groups.map(g => ids(g.books))).toEqual([['a', 'b'], ['c'], ['x', 'y']])
   })
 
   it('puts spellings that differ only in case or accents together, under the first one seen', () => {
@@ -40,6 +41,57 @@ describe('grouping by author', () => {
   it('sorts numbers in titles naturally', () => {
     const [group] = groupByAuthor([book('a', { title: 'Part 10' }), book('b', { title: 'Part 2' })])
     expect(group.books.map(b => b.title)).toEqual(['Part 2', 'Part 10'])
+  })
+})
+
+describe('matching author names', () => {
+  it('treats spellings of the same name as one author', () => {
+    const same = [
+      ['J.R.R. Tolkien', 'J. R. R. Tolkien', 'JRR Tolkien', 'j r r tolkien', 'Tolkien, J. R. R.', 'Tolkien, J.R.R.'],
+      ['Jane Austen', 'Austen, Jane', 'jane  austen', ' Jane Austen '],
+      ['Émile Zola', 'Emile Zola', 'Zola, Émile'],
+      ['Jean-Paul Sartre', 'Jean Paul Sartre'],
+      ['Flannery O’Connor', "Flannery O'Connor", 'Flannery OConnor'],
+      ['Ursula K. Le Guin', 'Ursula K Le Guin'],
+    ]
+    for (const names of same) expect(new Set(names.map(authorKey)), names.join(' / ')).toHaveLength(1)
+  })
+
+  it('keeps different authors apart', () => {
+    const different = ['Jane Austen', 'Jane Austin', 'J. Austen', 'Austen', 'Charlotte Brontë', 'Emily Brontë', 'Anne Brontë']
+    expect(new Set(different.map(authorKey))).toHaveLength(different.length)
+    // Several authors stay one group of their own.
+    expect(authorKey('Neil Gaiman and Terry Pratchett')).not.toBe(authorKey('Neil Gaiman'))
+  })
+
+  it('turns "Last, First" round, but not several names', () => {
+    expect(nameFirst('Austen, Jane')).toBe('Jane Austen')
+    expect(nameFirst('Jane Austen')).toBe('Jane Austen')
+    expect(nameFirst('A, B and C')).toBe('A, B and C')
+    expect(nameFirst('One, Two, Three')).toBe('One, Two, Three')
+  })
+
+  it('sorts by the book’s sort name, or by a guessed last name', () => {
+    expect(authorSortKey('Jane Austen', 'Austen, Jane')).toBe('Austen, Jane')
+    expect(authorSortKey('Jane Austen')).toBe('Austen Jane')
+    expect(authorSortKey('Martin Luther King Jr.')).toBe('King Martin Luther Jr.')
+    expect(authorSortKey('Homer')).toBe('Homer')
+    expect(authorSortKey('Austen, Jane')).toBe('Austen, Jane')
+    expect(authorSortKey('Neil Gaiman and Terry Pratchett')).toBe('Gaiman Neil')
+  })
+
+  it('groups different spellings under the most common plain one, sorted by last name', () => {
+    const groups = groupByAuthor([
+      book('t1', { author: 'Tolkien, J. R. R.' }),
+      book('t2', { author: 'J.R.R. Tolkien' }),
+      book('t3', { author: 'J.R.R. Tolkien' }),
+      book('t4', { author: 'J. R. R. Tolkien' }),
+      book('a1', { author: 'Austen, Jane' }),
+      book('w1', { author: 'Virginia Woolf', authorSort: 'Woolf, Virginia' }),
+      book('b1', { author: 'Anne Brontë' }),
+    ])
+    expect(groups.map(g => g.author)).toEqual(['Jane Austen', 'Anne Brontë', 'J.R.R. Tolkien', 'Virginia Woolf'])
+    expect(groups.find(g => g.author === 'J.R.R. Tolkien')!.books).toHaveLength(4)
   })
 })
 

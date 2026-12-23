@@ -84,6 +84,8 @@ export function zip(files: [name: string, content: string | Uint8Array][], optio
 export interface EpubOptions {
   title?: string
   author?: string
+  /** Attributes for the dc:creator element, e.g. ` id="creator"`. */
+  creatorAttrs?: string
   /** XHTML body content of each chapter. */
   chapters?: string[]
   /** Extra files in the ZIP, e.g. images or META-INF/encryption.xml. */
@@ -113,7 +115,7 @@ export function epub(options: EpubOptions = {}): Uint8Array {
     ],
     [
       'OEBPS/content.opf',
-      `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:00000000-0000-4000-8000-000000000000</dc:identifier><dc:title>${title}</dc:title><dc:creator>${author}</dc:creator>${options.coverId ? `<meta name="cover" content="${options.coverId}"/>` : ''}<dc:language>en</dc:language>${options.metadataExtra ?? ''}<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${items}${options.manifestExtra ?? ''}</manifest><spine>${spine}${options.spineExtra ?? ''}</spine></package>`,
+      `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:00000000-0000-4000-8000-000000000000</dc:identifier><dc:title>${title}</dc:title><dc:creator${options.creatorAttrs ?? ''}>${author}</dc:creator>${options.coverId ? `<meta name="cover" content="${options.coverId}"/>` : ''}<dc:language>en</dc:language>${options.metadataExtra ?? ''}<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${items}${options.manifestExtra ?? ''}</manifest><spine>${spine}${options.spineExtra ?? ''}</spine></package>`,
     ],
     [
       'OEBPS/nav.xhtml',

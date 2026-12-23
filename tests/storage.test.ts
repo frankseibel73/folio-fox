@@ -161,6 +161,37 @@ describe('reading positions', () => {
     expect(await store.getPosition(record.id)).toEqual({ kind: 'pdf', page: 9, offset: 0.5, fraction: 0.85 })
   })
 
+  it('edits a book’s details and resets them to the file’s', async () => {
+    const store = newStore()
+    const record = book({ title: 'Emma', author: 'Austen, Jane', authorSort: 'Austen, Jane' })
+    await store.addBook(record, file())
+
+    // A new title keeps the author and its sort name.
+    let updated = await store.updateDetails(record.id, { title: 'Emma (Annotated)', author: 'Austen, Jane' })
+    expect(updated).toMatchObject({ title: 'Emma (Annotated)', author: 'Austen, Jane', authorSort: 'Austen, Jane' })
+    expect(updated?.original).toEqual({ title: 'Emma', author: 'Austen, Jane', authorSort: 'Austen, Jane' })
+
+    // A new author drops the file's sort name; the original stays the file's.
+    updated = await store.updateDetails(record.id, { title: 'Emma', author: 'Jane Austen' })
+    expect(updated?.author).toBe('Jane Austen')
+    expect(updated && 'authorSort' in updated).toBe(false)
+    expect(updated?.original).toEqual({ title: 'Emma', author: 'Austen, Jane', authorSort: 'Austen, Jane' })
+
+    // No author at all is allowed.
+    updated = await store.updateDetails(record.id, { title: 'Emma' })
+    expect(updated && 'author' in updated).toBe(false)
+
+    updated = await store.updateDetails(record.id, 'reset')
+    expect(updated).toEqual(record)
+    expect(await store.getBook(record.id)).toEqual(record)
+
+    // Editing back to the file's details needs no "original" either.
+    await store.updateDetails(record.id, { title: 'Other', author: 'Austen, Jane' })
+    updated = await store.updateDetails(record.id, { title: 'Emma', author: 'Austen, Jane' })
+    expect(updated).toEqual(record)
+    expect(await store.updateDetails('no-such-book', 'reset')).toBeUndefined()
+  })
+
   it('sets the Up next queue in one go, and forgets removed books', async () => {
     const store = newStore()
     const [a, b, c] = [book({ title: 'A' }), book({ title: 'B' }), book({ title: 'C' })]

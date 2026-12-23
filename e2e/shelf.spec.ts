@@ -20,7 +20,7 @@ test('groups books by author and remembers the choice', async ({ page, problems 
   await expect(headings(page)).toHaveCount(0)
 
   await page.getByLabel('Group').selectOption('author')
-  await expect(headings(page)).toHaveText(['George Eliot', 'Jane Austen', 'Unknown author'])
+  await expect(headings(page)).toHaveText(['Jane Austen', 'George Eliot', 'Unknown author'])
   await expect(titlesIn(page, 'Jane Austen')).toHaveText(['Emma', 'Persuasion'])
   await expect(titlesIn(page, 'Unknown author')).toHaveText(['Nameless'])
 
@@ -81,5 +81,55 @@ test('queues books in Up next, reorders them and takes them off', async ({ page,
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.locator('.book-card')).toHaveCount(2)
   await expect(queue).toHaveCount(0)
+  expect(problems).toEqual([])
+})
+
+test('matches spellings of an author, and edits details to fix the rest', async ({ page, problems }) => {
+  await addBooks(page, [
+    pdfFile('e.pdf', { title: 'Emma', author: 'Jane Austen', pages: numberedPages(1) }),
+    pdfFile('p.pdf', { title: 'Persuasion', author: 'Jane Austin', pages: numberedPages(1) }),
+    pdfFile('h.pdf', { title: 'The Hobbit', author: 'Tolkien, J. R. R.', pages: numberedPages(1) }),
+    pdfFile('s.pdf', { title: 'The Silmarillion', author: 'J.R.R. Tolkien', pages: numberedPages(1) }),
+  ])
+  await page.getByLabel('Group').selectOption('author')
+  // Spellings are matched; a real misspelling is not. Sorted by last name.
+  await expect(headings(page)).toHaveText(['Jane Austen', 'Jane Austin', 'J.R.R. Tolkien'])
+  await expect(titlesIn(page, 'J.R.R. Tolkien')).toHaveText(['The Hobbit', 'The Silmarillion'])
+
+  // Fix the author.
+  await bookAction(page, 'Persuasion', 'Edit details')
+  const dialog = page.getByRole('dialog', { name: 'Edit details' })
+  await expect(dialog.getByLabel('Title')).toBeFocused()
+  await expect(dialog.getByLabel('Title')).toHaveValue('Persuasion')
+  await expect(dialog.getByRole('button', { name: 'Use the book’s details' })).toHaveCount(0)
+  await dialog.getByLabel('Author').fill('Jane Austen')
+  await dialog.getByLabel('Author').press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(headings(page)).toHaveText(['Jane Austen', 'J.R.R. Tolkien'])
+  await expect(titlesIn(page, 'Jane Austen')).toHaveText(['Emma', 'Persuasion'])
+  await expect(page.getByRole('button', { name: 'Actions for Persuasion' })).toBeFocused()
+
+  // A title is required.
+  await bookAction(page, 'The Hobbit', 'Edit details')
+  await dialog.getByLabel('Title').fill('   ')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.getByText('A book needs a title.')).toBeVisible()
+  await expect(dialog.getByLabel('Title')).toBeFocused()
+  await dialog.getByLabel('Title').fill('The Hobbit, or There and Back Again')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(titlesIn(page, 'J.R.R. Tolkien')).toHaveText(['The Hobbit, or There and Back Again', 'The Silmarillion'])
+
+  // Edits survive a reload, and the dialog shows the file's own details.
+  await page.reload()
+  await bookAction(page, 'Persuasion', 'Edit details')
+  await expect(dialog).toContainText('the book’s own details: “Persuasion” by Jane Austin')
+  await dialog.getByRole('button', { name: 'Use the book’s details' }).click()
+  await expect(headings(page)).toHaveText(['Jane Austen', 'Jane Austin', 'J.R.R. Tolkien'])
+
+  // Cancel changes nothing.
+  await bookAction(page, 'The Silmarillion', 'Edit details')
+  await dialog.getByLabel('Author').fill('Someone Else')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(titlesIn(page, 'J.R.R. Tolkien')).toHaveText(['The Hobbit, or There and Back Again', 'The Silmarillion'])
   expect(problems).toEqual([])
 })

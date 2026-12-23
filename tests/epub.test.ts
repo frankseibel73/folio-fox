@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BookError } from '../src/errors.ts'
 import { openEpub } from '../src/epub/open.ts'
-import { authorText, languageText } from '../src/epub/metadata.ts'
+import { authorSortText, authorText, languageText } from '../src/epub/metadata.ts'
 import { findProtection } from '../src/epub/protection.ts'
 import { installSanitizer, isScriptType, markupType, sanitizeMarkup, sanitizeResource } from '../src/epub/sanitize.ts'
 import { hostileEpub, hostileFiles } from './fixtures/hostile-epub.ts'
@@ -123,6 +123,7 @@ describe('openEpub', () => {
     const { book, close } = await openEpub(blob(epub({ title: 'Moby &amp; Co', author: 'Herman', chapters: ['<p>a</p>', '<p>b</p>'], deflate: true })))
     expect(languageText(book.metadata.title)).toBe('Moby & Co')
     expect(authorText(book.metadata.author)).toBe('Herman')
+    expect(authorSortText(book.metadata.author)).toBeUndefined()
     expect(book.toc?.map(item => item.label)).toEqual(['Chapter 1', 'Chapter 2'])
     await close()
   })
@@ -174,6 +175,37 @@ describe('findProtection', () => {
     expect(findProtection(new Set(['META-INF/rights.xml']), null)).toBe('Adobe')
     expect(findProtection(new Set(['META-INF/license.lcpl']), null)).toBe('Readium LCP')
     expect(findProtection(new Set(['META-INF/sinf.xml']), null)).toBe('Apple FairPlay')
+  })
+})
+
+describe('author sort names', () => {
+  it('reads an EPUB 3 file-as', async () => {
+    const { book, close } = await openEpub(
+      blob(
+        epub({
+          author: 'Jane Austen',
+          creatorAttrs: ' id="creator"',
+          metadataExtra: '<meta refines="#creator" property="file-as">Austen, Jane</meta>',
+        }),
+      ),
+    )
+    expect(authorText(book.metadata.author)).toBe('Jane Austen')
+    expect(authorSortText(book.metadata.author)).toBe('Austen, Jane')
+    await close()
+  })
+
+  it('reads an EPUB 2 opf:file-as', async () => {
+    const { book, close } = await openEpub(
+      blob(epub({ author: 'George Eliot', creatorAttrs: ' xmlns:opf="http://www.idpf.org/2007/opf" opf:file-as="Eliot, George"' })),
+    )
+    expect(authorSortText(book.metadata.author)).toBe('Eliot, George')
+    await close()
+  })
+
+  it('uses the first author only', () => {
+    expect(authorSortText([{ name: 'A', sortAs: 'A, X' }, { name: 'B', sortAs: 'B, Y' }])).toBe('A, X')
+    expect(authorSortText(['A'])).toBeUndefined()
+    expect(authorSortText(null)).toBeUndefined()
   })
 })
 

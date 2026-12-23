@@ -9,6 +9,8 @@ export type LanguageMap = string | Record<string, string>
 
 export interface Contributor {
   name?: LanguageMap | null
+  /** The name for sorting (EPUB "file-as"), e.g. "Austen, Jane". */
+  sortAs?: LanguageMap | null
 }
 
 export interface EpubMetadata {

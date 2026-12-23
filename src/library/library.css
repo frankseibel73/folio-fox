@@ -433,3 +433,37 @@
 .action.danger .icon {
   color: var(--danger);
 }
+
+.details-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-bottom: 1rem;
+}
+.details-form label {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.details-form input {
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.details-form input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+.details-form .dialog-actions {
+  margin-top: 1.5rem;
+}
+.reset-details {
+  margin-right: auto;
+}

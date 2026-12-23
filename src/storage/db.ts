@@ -10,10 +10,20 @@ import { parsePosition, type ReadingPosition } from '../reader/position.ts'
 
 export type BookFormat = 'pdf' | 'epub'
 
+export interface BookDetails {
+  title: string
+  author?: string
+  authorSort?: string
+}
+
 export interface BookRecord {
   id: string
   title: string
   author?: string
+  /** The first author's name for sorting, from the book (EPUB "file-as"). */
+  authorSort?: string
+  /** The details from the file, kept once the reader has edited them. */
+  original?: BookDetails
   format: BookFormat
   fileName: string
   size: number
@@ -184,6 +194,11 @@ export interface Store {
    */
   clearPosition(bookId: string, when?: number): Promise<void>
   /**
+   * Changes a book's title and author, keeping the file's own details so
+   * 'reset' can bring them back. Returns the updated book.
+   */
+  updateDetails(bookId: string, details: { title: string; author?: string } | 'reset'): Promise<BookRecord | undefined>
+  /**
    * Sets the "Up next" queue to these books, in this order. Books not listed
    * leave the queue; ids of books that no longer exist are ignored.
    */
@@ -210,6 +225,11 @@ interface StoredPosition {
 
 const updatedAt = (record: StoredPosition) =>
   typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) ? record.updatedAt : 0
+
+/** Leaves out properties set to undefined, so a stored record has no empty fields. */
+function stripUndefined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
+}
 
 /** The book record with its progress set from a position, or removed for null. */
 function withProgress(book: BookRecord, position: ReadingPosition | null): BookRecord {
@@ -278,6 +298,31 @@ export function createStore(name = 'folio-fox'): Store {
         books.put(withProgress(book, null))
       }
       await finished(t)
+    },
+
+    async updateDetails(bookId, details) {
+      const t = await tx(['books'], 'readwrite')
+      const books = t.objectStore('books')
+      const book = await request(books.get(bookId) as IDBRequest<BookRecord | undefined>)
+      let updated: BookRecord | undefined
+      if (book) {
+        const { original, title, author, authorSort, ...rest } = book
+        const from: BookDetails = original ?? { title, author, authorSort }
+        const next: BookDetails =
+          details === 'reset'
+            ? from
+            : {
+                title: details.title,
+                author: details.author || undefined,
+                // The file's sort name only fits the file's author.
+                authorSort: details.author === from.author ? from.authorSort : undefined,
+              }
+        const same = next.title === from.title && next.author === from.author
+        updated = stripUndefined({ ...rest, ...next, original: same ? undefined : from })
+        books.put(updated)
+      }
+      await finished(t)
+      return reviveBook(updated)
     },
 
     async setQueue(bookIds) {

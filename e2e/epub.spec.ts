@@ -139,6 +139,25 @@ test('changes the text size and theme, and remembers them', async ({ page, probl
   await dialog.getByRole('button', { name: 'Close settings' }).click()
 
   await page.keyboard.press('-')
+  await expect.poll(fontSize).toBeCloseTo(base * 1.1, 0)
+  // Settings are saved in the background; wait for the write before reloading.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise(resolve => {
+            const open = indexedDB.open('folio-fox')
+            open.onsuccess = () => {
+              const get = open.result.transaction('settings').objectStore('settings').getAll()
+              get.onsuccess = () => {
+                resolve(JSON.stringify(get.result))
+                open.result.close()
+              }
+            }
+          }),
+      ),
+    )
+    .toContain('"fontSize":110')
   await page.reload()
   await expect(page.locator('.reader')).toHaveAttribute('data-reading-theme', 'dark')
   await page.getByRole('button', { name: 'Display settings' }).click()

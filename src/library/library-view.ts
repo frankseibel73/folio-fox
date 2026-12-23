@@ -342,6 +342,7 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
         'div',
         { class: 'action-list' },
         first,
+        action('Edit details', icons.edit, () => editDetails(book)),
         progress > 0 ? action('Clear progress', icons.restart, () => confirmClear(book)) : null,
         action('Remove book', icons.trash, () => confirmRemove(book), 'danger'),
       ),
@@ -359,6 +360,71 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     )
     dialog.showModal()
     first.focus()
+  }
+
+  function editDetails(book: BookRecord) {
+    const field = (id: string, label: string, value: string, required: boolean) => {
+      const input = h('input', { id, type: 'text', value, maxlength: 300, required, autocomplete: 'off', spellcheck: 'false' })
+      return { input, row: h('div', { class: 'field' }, h('label', { for: id }, label), input) }
+    }
+    const title = field('edit-title', 'Title', book.title, true)
+    const author = field('edit-author', 'Author', book.author ?? '', false)
+    const save = async (details: { title: string; author?: string } | 'reset') => {
+      dialog.close()
+      const updated = await store.updateDetails(book.id, details)
+      await render()
+      if (updated) {
+        announce(details === 'reset' ? `Restored the details of “${updated.title}” from the book.` : `Saved the details of “${updated.title}”.`)
+      }
+      focusAfterRender(actionsButton(book))
+    }
+    const form = h(
+      'form',
+      {
+        class: 'details-form',
+        novalidate: true,
+        onsubmit: (event: Event) => {
+          event.preventDefault()
+          const newTitle = title.input.value.trim().replace(/\s+/g, ' ')
+          if (!newTitle) {
+            title.input.setAttribute('aria-invalid', 'true')
+            title.input.setAttribute('aria-describedby', 'edit-title-error')
+            error.hidden = false
+            title.input.focus()
+            return
+          }
+          void save({ title: newTitle, author: author.input.value.trim().replace(/\s+/g, ' ') || undefined })
+        },
+      },
+      title.row,
+      author.row,
+      h(
+        'div',
+        { class: 'dialog-actions' },
+        book.original
+          ? h('button', { type: 'button', class: 'button reset-details', onclick: () => void save('reset') }, 'Use the book’s details')
+          : null,
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { type: 'submit', class: 'button primary' }, 'Save'),
+      ),
+    )
+    const error = h('p', { id: 'edit-title-error', class: 'field-error', hidden: true }, 'A book needs a title.')
+    title.row.append(error)
+    const original = book.original
+    dialog.replaceChildren(
+      h('h2', { id: 'remove-heading' }, 'Edit details'),
+      h(
+        'p',
+        { id: 'remove-text' },
+        original
+          ? `Changed here from the book’s own details: “${original.title}”${original.author ? ` by ${original.author}` : ''}. The file itself is not changed.`
+          : 'Changes are saved in this library only. The file itself is not changed.',
+      ),
+      form,
+    )
+    if (!dialog.open) dialog.showModal()
+    title.input.focus()
+    title.input.select()
   }
 
   function confirmRemove(book: BookRecord) {

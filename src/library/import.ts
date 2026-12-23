@@ -5,6 +5,8 @@ import { detectFormat, titleFromFileName } from './detect.ts'
 export interface BookMetadata {
   title?: string
   author?: string
+  /** The first author's name for sorting, e.g. "Austen, Jane". */
+  authorSort?: string
   cover?: Blob
 }
 
@@ -60,6 +62,7 @@ export async function importFile(
       id: crypto.randomUUID(),
       title: cleanText(metadata.title) ?? titleFromFileName(name),
       author: cleanText(metadata.author, 200),
+      authorSort: cleanText(metadata.authorSort, 200),
       format,
       fileName: name,
       size: file.size,

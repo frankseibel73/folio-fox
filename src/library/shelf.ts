@@ -4,31 +4,101 @@ import type { BookRecord } from '../storage/db.ts'
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
 
 export interface AuthorGroup {
-  /** The author as the book gives it; null for books without one. */
+  /** The author's name as shown; null for books without one. */
   author: string | null
   books: BookRecord[]
 }
 
+/** True for "Jane Austen and Charles Dickens", which authorText makes from several authors. */
+const isSeveral = (name: string) => / and | & /.test(name)
+
+/** "Austen, Jane" as "Jane Austen". Leaves names with no comma, or several, alone. */
+export function nameFirst(name: string): string {
+  if (isSeveral(name)) return name
+  const parts = name.split(',').map(p => p.trim())
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return name
+  return `${parts[1]} ${parts[0]}`
+}
+
+const SUFFIX = /^(jr|sr|ii|iii|iv)\.?$/i
+
 /**
- * Books grouped by author, authors A–Z and each author's books by title.
- * Authors that differ only in case or accents share a group. Books without
- * an author come last.
+ * The key that decides which authors are the same. It ignores case, accents,
+ * dots, hyphens, apostrophes and spacing, spaces in initials, and
+ * "Surname, First name" order: "J.R.R. Tolkien", "J. R. R. Tolkien",
+ * "jrr tolkien" and "Tolkien, J. R. R." all match.
+ */
+export function authorKey(name: string): string {
+  const words = nameFirst(name.trim())
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLocaleLowerCase()
+    .replace(/['’‘`]/g, '')
+    .replace(/[^\p{L}\p{N}&]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+  // Run initials written apart together: "j r r tolkien" → "jrr tolkien".
+  const merged: string[] = []
+  let previousWasInitial = false
+  for (const word of words) {
+    const initial = word.length === 1 && /\p{L}/u.test(word)
+    if (initial && previousWasInitial) merged[merged.length - 1] += word
+    else merged.push(word)
+    previousWasInitial = initial
+  }
+  return merged.join(' ')
+}
+
+/**
+ * The name to sort an author by: the book's own sort name when it has one,
+ * otherwise a guess that puts the last name first ("Austen Jane").
+ */
+export function authorSortKey(name: string, sortAs?: string): string {
+  if (sortAs?.trim()) return sortAs.trim()
+  if (isSeveral(name)) name = name.split(/,| and | & /)[0]
+  if (name.includes(',')) return name.trim()
+  const words = name.trim().split(/\s+/)
+  const suffix = words.length > 2 && SUFFIX.test(words.at(-1)!) ? words.pop() : undefined
+  if (words.length < 2) return name.trim()
+  const last = words.pop()!
+  return [last, ...words, suffix].filter(Boolean).join(' ')
+}
+
+/** The spelling a group shows: the most common "First Last" form, else the first one turned round. */
+function displayName(names: string[]): string {
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1])
+  const plain = ranked.find(([name]) => nameFirst(name) === name)
+  return plain ? plain[0] : nameFirst(ranked[0][0])
+}
+
+/**
+ * Books grouped by author (see authorKey for what counts as the same
+ * author), authors sorted by last name and each author's books by title.
+ * Books without an author come last.
  */
 export function groupByAuthor(books: BookRecord[]): AuthorGroup[] {
-  const groups = new Map<string, AuthorGroup>()
+  const groups = new Map<string, BookRecord[]>()
   for (const book of books) {
-    const author = book.author?.trim() || null
-    const key = author === null ? '' : author.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
-    const group = groups.get(key) ?? groups.set(key, { author, books: [] }).get(key)!
-    group.books.push(book)
+    const author = book.author?.trim()
+    const key = author ? authorKey(author) : ''
+    const group = groups.get(key) ?? groups.set(key, []).get(key)!
+    group.push(book)
   }
-  const sorted = [...groups.values()].sort((a, b) => {
+  const result = [...groups.entries()].map(([key, members]) => {
+    const author = key ? displayName(members.map(b => b.author!.trim())) : null
+    const sortAs = members.find(b => b.authorSort?.trim())?.authorSort
+    return { author, books: members, sort: author ? authorSortKey(author, sortAs) : '' }
+  })
+  result.sort((a, b) => {
     if (a.author === null) return 1
     if (b.author === null) return -1
-    return collator.compare(a.author, b.author)
+    return collator.compare(a.sort, b.sort) || collator.compare(a.author, b.author)
   })
-  for (const group of sorted) group.books.sort((a, b) => collator.compare(a.title, b.title))
-  return sorted
+  for (const group of result) group.books.sort((a, b) => collator.compare(a.title, b.title))
+  return result.map(({ author, books }) => ({ author, books }))
 }
 
 /** The queued books, in queue order. */
