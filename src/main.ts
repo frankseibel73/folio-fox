@@ -49,9 +49,10 @@ async function route() {
   try {
     await view.mount?.()
   } catch (error) {
-    console.error(error)
     await view.dispose()
+    // Leaving a book while it opens cancels its loading; that's not a failure.
     if (id !== navigation) return
+    console.error(error)
     view = messageView('This book could not be opened', describeError(error))
     show(view)
   }

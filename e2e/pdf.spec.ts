@@ -146,3 +146,16 @@ test('a tap hides and shows the toolbars on a touch screen', async ({ page }, te
   await page.locator('.pdf-scroller').tap({ position: { x: 150, y: 250 } })
   await expect(page.locator('.reader')).not.toHaveClass(/immersive/)
 })
+
+test('leaving a PDF while it opens is not an error', async ({ page, problems }) => {
+  await page.getByRole('link', { name: 'Back to library' }).click()
+  await addBooks(page, [pdfFile('quick.pdf', { title: 'Quick', pages: numberedPages(30) })])
+  for (let i = 0; i < 8; i++) {
+    await page.getByRole('link', { name: /Quick/ }).click()
+    await page.waitForTimeout(i * 15)
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible()
+  }
+  await page.waitForTimeout(300)
+  expect(problems).toEqual([])
+})

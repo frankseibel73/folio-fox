@@ -316,7 +316,12 @@ export function createPdfRenderer(file: Blob, host: ReaderHost): BookRenderer {
 
       // Estimate every page's size from the first one (and the one being resumed); the
       // rest are corrected as they load.
-      const first = await doc.getPage(1)
+      // Closing the reader meanwhile destroys the document, which rejects this.
+      const first = await doc.getPage(1).catch(error => {
+        if (destroyed) return null
+        throw error
+      })
+      if (!first || destroyed) return
       const base = first.getViewport({ scale: 1 })
       sizes = Array.from({ length: count }, () => ({ width: base.width, height: base.height }))
       slots = sizes.map((_, index) => {

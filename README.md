@@ -6,8 +6,11 @@ backend, no account and no analytics: books are stored in the browser's own stor
 screen, on desktop and phone screens.
 
 - **Library:** add books with the file picker or by dropping them on the page. Covers,
-  titles and authors come from the books. Remove books, or clear your progress in
-  one, after a confirmation.
+  titles and authors come from the books. Group the shelf by author, or keep it in
+  the order you last read. Each book's "⋯" button adds it to Up next, clears your
+  progress, or removes it (both after a confirmation).
+- **Up next:** a reading queue at the top of the library. Reorder it with the arrow
+  buttons, which also work from the keyboard. Removing a book takes it off the queue.
 - **Reading:** turn pages with buttons, the keyboard or a swipe. There's a table of
   contents, a progress bar you can drag, and Folio Fox reopens each book where you left
   off.
@@ -15,7 +18,8 @@ screen, on desktop and phone screens.
   to restore it, in this browser or another one. Books are matched by their file's
   SHA-256, so the import finds the same files wherever they were added. For each book
   the newer position wins, so importing an old file never undoes newer reading, and a
-  cleared book stays cleared. Settings and the books themselves aren't in the file.
+  cleared book stays cleared. Settings, the Up next queue and the books themselves
+  aren't in the file.
 - **EPUB:** text size from 70% to 200%, and light, sepia and dark themes.
 - **PDF:** zoom, fit to width and fit to page. Only the pages near the screen are drawn,
   so large PDFs stay light on memory.
@@ -152,7 +156,8 @@ src/
   main.ts              routes between the library and the reader
   errors.ts            the messages for bad files
   storage/db.ts        IndexedDB: books, files, positions, settings
-  library/             library view, import, file type detection, progress file
+  library/             library view, grouping and Up next, import, file type detection,
+                       progress file
   reader/              reader shell (toolbars, contents, keys, progress), positions, swipes
   pdf/                 pdf.js loading, metadata, lazy page layout and rendering
   epub/                foliate-js setup, sanitiser, sandbox check, DRM check, themes

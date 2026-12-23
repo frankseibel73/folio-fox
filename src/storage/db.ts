@@ -23,6 +23,8 @@ export interface BookRecord {
   lastOpenedAt?: number
   /** Copied from the latest saved position, so the library can show it without another read. */
   progress?: number
+  /** Place in the "Up next" queue, from 0; absent when the book isn't queued. */
+  queue?: number
   cover?: Blob
 }
 
@@ -81,9 +83,12 @@ export function canStoreBlobs(): Promise<boolean> {
 export type EpubTheme = 'light' | 'dark' | 'sepia'
 export type PdfZoom = 'fit-width' | 'fit-page' | number
 
+export type LibraryGrouping = 'none' | 'author'
+
 export interface Settings {
   epub: { fontSize: number; theme: EpubTheme }
   pdf: { zoom: PdfZoom }
+  library: { group: LibraryGrouping }
 }
 
 export const FONT_SIZES = { min: 70, max: 200, step: 10 } as const
@@ -95,13 +100,15 @@ const systemTheme = (): EpubTheme => (globalThis.matchMedia?.('(prefers-color-sc
 export const defaultSettings = (): Settings => ({
   epub: { fontSize: 100, theme: systemTheme() },
   pdf: { zoom: 'fit-width' },
+  library: { group: 'none' },
 })
 
 /** Fills in defaults and drops values that are out of range, so stored data can't break the reader. */
 export function parseSettings(value: unknown): Settings {
   const settings = defaultSettings()
   if (typeof value !== 'object' || value === null) return settings
-  const { epub, pdf } = value as Partial<Record<keyof Settings, Record<string, unknown>>>
+  const { epub, pdf, library } = value as Partial<Record<keyof Settings, Record<string, unknown>>>
+  if (library && (library.group === 'none' || library.group === 'author')) settings.library.group = library.group
   if (epub) {
     const size = epub.fontSize
     if (typeof size === 'number' && size >= FONT_SIZES.min && size <= FONT_SIZES.max) settings.epub.fontSize = Math.round(size)
@@ -176,6 +183,11 @@ export interface Store {
    * bring the position back.
    */
   clearPosition(bookId: string, when?: number): Promise<void>
+  /**
+   * Sets the "Up next" queue to these books, in this order. Books not listed
+   * leave the queue; ids of books that no longer exist are ignored.
+   */
+  setQueue(bookIds: string[]): Promise<void>
   /** Every saved position (null where it was cleared), with when it was saved. */
   listPositions(): Promise<PositionRecord[]>
   /**
@@ -264,6 +276,20 @@ export function createStore(name = 'folio-fox'): Store {
       if (book) {
         t.objectStore('positions').put({ bookId, position: null, updatedAt: when })
         books.put(withProgress(book, null))
+      }
+      await finished(t)
+    },
+
+    async setQueue(bookIds) {
+      const t = await tx(['books'], 'readwrite')
+      const books = t.objectStore('books')
+      const order = new Map<string, number>()
+      for (const id of bookIds) if (!order.has(id)) order.set(id, order.size)
+      for (const book of await request(books.getAll() as IDBRequest<BookRecord[]>)) {
+        const place = order.get(book.id)
+        if (place === book.queue) continue
+        const { queue: _, ...rest } = book
+        books.put(place === undefined ? rest : { ...rest, queue: place })
       }
       await finished(t)
     },

@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { addBooks, bookFrame, epubFile, expect, numberedPages, openBook, pdfFile, test } from './helpers.ts'
+import { addBooks, bookAction, bookFrame, epubFile, expect, numberedPages, openBook, pdfFile, test } from './helpers.ts'
 import { epub } from '../tests/fixtures/zip.ts'
 
 // Automated accessibility checks (axe-core, WCAG 2.2 A and AA) on every
@@ -31,7 +31,13 @@ test('library', async ({ page }) => {
   await expect(page.locator('.book-card')).toHaveCount(2)
   await check(page, 'library with books')
 
-  await page.getByRole('button', { name: 'Remove A Guide' }).click()
+  await page.getByRole('button', { name: 'Actions for A Guide' }).click()
+  await check(page, 'actions sheet')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add to Up next' }).click()
+  await page.getByLabel('Group').selectOption('author')
+  await expect(page.getByRole('heading', { name: 'Someone' })).toBeVisible()
+  await check(page, 'grouped library with Up next')
+  await bookAction(page, 'A Guide', 'Remove book')
   await check(page, 'remove dialog')
   await page.keyboard.press('Escape')
 

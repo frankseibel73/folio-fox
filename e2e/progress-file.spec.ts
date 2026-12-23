@@ -1,4 +1,4 @@
-import { addBooks, expect, numberedPages, openBook, pdfFile, progressText, test } from './helpers.ts'
+import { addBooks, bookAction, expect, numberedPages, openBook, pdfFile, progressText, test } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -32,8 +32,8 @@ test('exports progress to a file and imports it back after the book was re-added
   expect(exported.books[0]).toMatchObject({ title: 'Field Guide', format: 'pdf', position: { kind: 'pdf', page: 10 } })
 
   // Remove the book and add it again: a new record without progress.
-  await page.getByRole('button', { name: 'Remove Field Guide' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await bookAction(page, 'Field Guide', 'Remove book')
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await addBooks(page, [guide])
   await expect(page.getByRole('link', { name: /Field Guide/ })).toContainText('not started')
 

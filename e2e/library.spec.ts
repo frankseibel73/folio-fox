@@ -1,4 +1,4 @@
-import { addBooks, expect, numberedPages, openBook, pdfFile, progressText, test } from './helpers.ts'
+import { addBooks, bookAction, expect, numberedPages, openBook, pdfFile, progressText, test } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -61,14 +61,16 @@ test('explains unsupported, damaged and protected files', async ({ page, problem
 
 test('removes a book after asking', async ({ page }) => {
   await addBooks(page, [pdfFile('gone.pdf', { title: 'Soon Gone', pages: numberedPages(1) })])
-  await page.getByRole('button', { name: 'Remove Soon Gone' }).click()
+  await bookAction(page, 'Soon Gone', 'Remove book')
   const dialog = page.getByRole('dialog', { name: 'Remove this book?' })
   await expect(dialog.getByRole('button', { name: 'Keep it' })).toBeFocused()
   await dialog.getByRole('button', { name: 'Keep it' }).click()
   await expect(page.locator('.book-card')).toHaveCount(1)
 
-  await page.getByRole('button', { name: 'Remove Soon Gone' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(page.getByRole('button', { name: 'Actions for Soon Gone' })).toBeFocused()
+  await bookAction(page, 'Soon Gone', 'Remove book')
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Add books' })).toBeFocused()
   await expect(page.getByText('Your shelf is empty')).toBeVisible()
 })
 
@@ -82,7 +84,11 @@ test('sends the security headers', async ({ page }) => {
 
 test('clears the progress in a book after asking', async ({ page, problems }) => {
   await addBooks(page, [pdfFile('long.pdf', { title: 'Long Read', pages: numberedPages(10) })])
-  await expect(page.getByRole('button', { name: 'Clear progress in Long Read' })).toHaveCount(0)
+  // Not started: the actions sheet has no "Clear progress".
+  await page.getByRole('button', { name: 'Actions for Long Read' }).click()
+  await expect(page.getByRole('dialog', { name: 'Long Read' })).toContainText('Not started')
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Clear progress' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   await openBook(page, /Long Read/)
   await expect(progressText(page)).toContainText('Page 1 of 10')
@@ -92,19 +98,20 @@ test('clears the progress in a book after asking', async ({ page, problems }) =>
   await expect(page.locator('.book-progress')).toHaveText('100%')
 
   // Keep it: nothing changes.
-  await page.getByRole('button', { name: 'Clear progress in Long Read' }).click()
+  await bookAction(page, 'Long Read', 'Clear progress')
   const dialog = page.getByRole('dialog', { name: 'Clear your progress?' })
   await expect(dialog).toContainText('Your place in “Long Read” will be forgotten')
   await expect(dialog.getByRole('button', { name: 'Keep it' })).toBeFocused()
   await dialog.getByRole('button', { name: 'Keep it' }).click()
   await expect(page.locator('.book-progress')).toHaveText('100%')
 
-  // Clear it: the progress goes, and focus lands on the book.
-  await page.getByRole('button', { name: 'Clear progress in Long Read' }).click()
+  await expect(page.getByRole('button', { name: 'Actions for Long Read' })).toBeFocused()
+
+  // Clear it: the progress goes, and focus goes back to the book's actions.
+  await bookAction(page, 'Long Read', 'Clear progress')
   await dialog.getByRole('button', { name: 'Clear progress' }).click()
   await expect(page.locator('.book-progress')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Clear progress in Long Read' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: /Long Read/ })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Actions for Long Read' })).toBeFocused()
   await expect(page.getByRole('link', { name: /Long Read/ })).toContainText('not started')
 
   // It opens at the beginning, also after a reload.

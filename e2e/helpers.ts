@@ -104,3 +104,9 @@ export async function pointAt(page: Page, iframe: BookFrame, selector: string, a
       [selector, action === 'click' ? 'click' : 'mouseover'],
     )
 }
+
+/** Opens a book's actions sheet in the library and picks one action. */
+export async function bookAction(page: Page, title: string, action: string) {
+  await page.getByRole('button', { name: `Actions for ${title}`, exact: true }).click()
+  await page.getByRole('dialog', { name: title }).getByRole('button', { name: action, exact: true }).click()
+}

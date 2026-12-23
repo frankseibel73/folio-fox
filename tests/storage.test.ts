@@ -161,6 +161,24 @@ describe('reading positions', () => {
     expect(await store.getPosition(record.id)).toEqual({ kind: 'pdf', page: 9, offset: 0.5, fraction: 0.85 })
   })
 
+  it('sets the Up next queue in one go, and forgets removed books', async () => {
+    const store = newStore()
+    const [a, b, c] = [book({ title: 'A' }), book({ title: 'B' }), book({ title: 'C' })]
+    for (const record of [a, b, c]) await store.addBook(record, file())
+    const queueOf = async () =>
+      Object.fromEntries((await store.listBooks()).map(r => [r.title, r.queue]))
+
+    await store.setQueue([c.id, a.id, 'no-such-book', c.id])
+    expect(await queueOf()).toEqual({ A: 1, B: undefined, C: 0 })
+    await store.setQueue([a.id])
+    expect(await queueOf()).toEqual({ A: 0, B: undefined, C: undefined })
+    expect('queue' in (await store.getBook(c.id))!).toBe(false)
+
+    await store.removeBook(a.id)
+    await store.setQueue([])
+    expect(await queueOf()).toEqual({ B: undefined, C: undefined })
+  })
+
   it('clears a position and the progress on the book record', async () => {
     const store = newStore()
     const record = book({ cover: new Blob(['png'], { type: 'image/png' }) })
@@ -221,7 +239,7 @@ describe('settings', () => {
 
   it('saves and reads settings', async () => {
     const store = newStore()
-    const settings = { epub: { fontSize: 130, theme: 'sepia' as const }, pdf: { zoom: 1.5 } }
+    const settings = { epub: { fontSize: 130, theme: 'sepia' as const }, pdf: { zoom: 1.5 }, library: { group: 'author' as const } }
     await store.saveSettings(settings)
     expect(await store.getSettings()).toEqual(settings)
   })
@@ -229,7 +247,13 @@ describe('settings', () => {
   it('replaces values that are missing or out of range with defaults', () => {
     expect(parseSettings(null)).toEqual(defaultSettings())
     expect(parseSettings({ epub: { fontSize: 5000, theme: 'neon' }, pdf: { zoom: -1 } })).toEqual(defaultSettings())
-    expect(parseSettings({ epub: { theme: 'dark' } })).toEqual({ epub: { fontSize: 100, theme: 'dark' }, pdf: { zoom: 'fit-width' } })
+    expect(parseSettings({ epub: { theme: 'dark' } })).toEqual({
+      epub: { fontSize: 100, theme: 'dark' },
+      pdf: { zoom: 'fit-width' },
+      library: { group: 'none' },
+    })
+    expect(parseSettings({ library: { group: 'author' } }).library.group).toBe('author')
+    expect(parseSettings({ library: { group: 'publisher' } }).library.group).toBe('none')
     expect(parseSettings({ pdf: { zoom: 'fit-page' } }).pdf.zoom).toBe('fit-page')
   })
 })

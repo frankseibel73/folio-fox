@@ -1,5 +1,5 @@
 import { INSECURE_MESSAGE } from '../errors.ts'
-import type { BookFormat, BookRecord, Store } from '../storage/db.ts'
+import type { BookFormat, BookRecord, LibraryGrouping, Store } from '../storage/db.ts'
 import { progressLabel } from '../reader/position.ts'
 import { announce, h, icon } from '../ui/dom.ts'
 import * as icons from '../ui/icons.ts'
@@ -14,6 +14,7 @@ import {
   summarizeImport,
   type ImportSummary,
 } from './progress-file.ts'
+import { groupByAuthor, moveQueued, toggleQueued, upNext } from './shelf.ts'
 
 export interface View {
   element: HTMLElement
@@ -32,6 +33,8 @@ const hueFor = (id: string) => [...id].reduce((sum, c) => (sum * 31 + c.charCode
 export function libraryView(store: Store, readers: Partial<Record<BookFormat, MetadataReader>>): View {
   const coverUrls: string[] = []
   let busy = false
+  let books: BookRecord[] = []
+  let grouping: LibraryGrouping = 'none'
 
   const fileInput = h('input', {
     type: 'file',
@@ -47,7 +50,27 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     icon(icons.plus),
     'Add books',
   )
-  const list = h('ul', { class: 'book-grid', 'aria-labelledby': 'library-heading' })
+  const groupSelect = h(
+    'select',
+    { id: 'group-select', onchange: () => void changeGrouping() },
+    h('option', { value: 'none' }, 'Don’t group'),
+    h('option', { value: 'author' }, 'By author'),
+  )
+  const toolbar = h(
+    'div',
+    { class: 'shelf-toolbar', hidden: true },
+    h('h2', { id: 'all-books-heading' }, 'All books'),
+    h('label', { class: 'group-control', for: 'group-select' }, 'Group', groupSelect),
+  )
+  /** Holds one grid of cards, or one section per author. */
+  const list = h('div', { class: 'shelf-books' })
+  const queueList = h('ol', { class: 'up-next', 'aria-labelledby': 'up-next-heading' })
+  const queueSection = h(
+    'section',
+    { class: 'up-next-section', 'aria-labelledby': 'up-next-heading', hidden: true },
+    h('h2', { id: 'up-next-heading' }, 'Up next'),
+    queueList,
+  )
   const empty = h(
     'div',
     { class: 'empty-state' },
@@ -112,6 +135,8 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       h('h1', { id: 'library-heading', class: 'shelf-heading' }, 'Your library'),
       window.isSecureContext ? null : h('p', { class: 'notice', role: 'note' }, INSECURE_MESSAGE),
       busyNote,
+      queueSection,
+      toolbar,
       list,
       empty,
       progressTools,
@@ -137,6 +162,9 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
     return generated
   }
 
+  const bookHref = (book: BookRecord) => `#/read/${encodeURIComponent(book.id)}`
+  const readLabel = (progress: number) => (progress > 0 ? `, ${progressLabel(progress)} read` : ', not started')
+
   function card(book: BookRecord): HTMLLIElement {
     const progress = book.progress ?? 0
     const started = progress > 0
@@ -147,47 +175,190 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
       { class: 'book-card' },
       h(
         'a',
-        { class: 'book-open', href: `#/read/${encodeURIComponent(book.id)}` },
+        { class: 'book-open', href: bookHref(book) },
         cover(book),
         started ? bar : null,
         h('span', { class: 'book-title' }, book.title),
         book.author ? h('span', { class: 'book-author' }, book.author) : null,
-        h('span', { class: 'visually-hidden' }, started ? `, ${progressLabel(progress)} read` : ', not started'),
+        h('span', { class: 'visually-hidden' }, readLabel(progress)),
       ),
       h(
         'div',
         { class: 'book-meta' },
         h('span', { class: 'format-badge' }, book.format.toUpperCase()),
         started ? h('span', { class: 'book-progress', 'aria-hidden': 'true' }, icon(icons.bookmark), progressLabel(progress)) : null,
-        started
-          ? h(
-              'button',
-              {
-                type: 'button',
-                class: 'icon-button clear-progress',
-                'aria-label': `Clear progress in ${book.title}`,
-                title: 'Clear progress',
-                onclick: () => confirmClear(book),
-              },
-              icon(icons.restart),
-            )
-          : null,
         h(
           'button',
-          { type: 'button', class: 'icon-button remove', title: 'Remove book', 'aria-label': `Remove ${book.title}`, onclick: () => confirmRemove(book) },
-          icon(icons.trash),
+          {
+            type: 'button',
+            class: 'icon-button book-actions',
+            title: 'Actions',
+            'aria-label': `Actions for ${book.title}`,
+            'aria-haspopup': 'dialog',
+            'data-actions': book.id,
+            onclick: () => showActions(book),
+          },
+          icon(icons.more),
         ),
       ),
     )
   }
 
+  function queueItem(book: BookRecord, index: number, count: number): HTMLLIElement {
+    const progress = book.progress ?? 0
+    const control = (label: string, svg: string, data: string, onclick: () => void, disabled = false) =>
+      h('button', { type: 'button', class: 'icon-button', title: label, 'aria-label': `${label}: ${book.title}`, 'data-queue': data, disabled, onclick }, icon(svg))
+    return h(
+      'li',
+      { class: 'up-next-item' },
+      h(
+        'a',
+        { class: 'up-next-open', href: bookHref(book) },
+        cover(book),
+        h(
+          'span',
+          { class: 'up-next-text' },
+          h('span', { class: 'book-title' }, book.title),
+          book.author ? h('span', { class: 'book-author' }, book.author) : null,
+          h('span', { class: 'up-next-progress', 'aria-hidden': 'true' }, progress > 0 ? `${progressLabel(progress)} read` : 'Not started'),
+          h('span', { class: 'visually-hidden' }, readLabel(progress)),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'up-next-controls' },
+        control('Move earlier', icons.arrowUp, `${book.id}:earlier`, () => void move(book, -1), index === 0),
+        control('Move later', icons.arrowDown, `${book.id}:later`, () => void move(book, 1), index === count - 1),
+        control('Remove from Up next', icons.close, `${book.id}:remove`, () => void toggleQueue(book, 'queue')),
+      ),
+    )
+  }
+
+  function grid(items: BookRecord[], labelledBy: string): HTMLUListElement {
+    return h('ul', { class: 'book-grid', 'aria-labelledby': labelledBy }, ...items.map(card))
+  }
+
   async function render() {
-    const books = await store.listBooks()
+    books = await store.listBooks()
     for (const url of coverUrls.splice(0)) URL.revokeObjectURL(url)
-    list.replaceChildren(...books.map(card))
+
+    const queued = upNext(books)
+    queueList.replaceChildren(...queued.map((book, i) => queueItem(book, i, queued.length)))
+    queueSection.hidden = queued.length === 0
+
+    if (grouping === 'author') {
+      list.replaceChildren(
+        ...groupByAuthor(books).map((group, i) =>
+          h(
+            'section',
+            { class: 'author-group', 'aria-labelledby': `author-${i}` },
+            h('h3', { id: `author-${i}` }, group.author ?? 'Unknown author'),
+            grid(group.books, `author-${i}`),
+          ),
+        ),
+      )
+    } else {
+      list.replaceChildren(grid(books, 'all-books-heading'))
+    }
     list.hidden = books.length === 0
+    toolbar.hidden = books.length === 0
     empty.hidden = books.length > 0
     progressTools.hidden = books.length === 0
+  }
+
+  /** Focuses a control after a re-render, by a data attribute; falls back to "Add books". */
+  function focusAfterRender(...selectors: string[]) {
+    for (const selector of selectors) {
+      const target = element.querySelector<HTMLButtonElement>(selector)
+      if (target && !target.disabled) {
+        target.focus()
+        return
+      }
+    }
+    addButton.focus()
+  }
+  const actionsButton = (book: BookRecord) => `[data-actions="${CSS.escape(book.id)}"]`
+  const queueButton = (id: string, which: string) => `[data-queue="${CSS.escape(`${id}:${which}`)}"]`
+
+  async function changeGrouping() {
+    grouping = groupSelect.value === 'author' ? 'author' : 'none'
+    const settings = await store.getSettings()
+    await store.saveSettings({ ...settings, library: { group: grouping } })
+    await render()
+    announce(grouping === 'author' ? 'Books are grouped by author.' : 'Books are no longer grouped.')
+  }
+
+  /**
+   * Adds a book to Up next, or takes it off. `from` says where the reader
+   * acted, so focus can stay nearby.
+   */
+  async function toggleQueue(book: BookRecord, from: 'card' | 'queue') {
+    const queued = upNext(books)
+    const index = queued.findIndex(b => b.id === book.id)
+    await store.setQueue(toggleQueued(queued, book.id))
+    await render()
+    if (index < 0) {
+      announce(`Added “${book.title}” to Up next, at place ${queued.length + 1}.`)
+      focusAfterRender(actionsButton(book))
+    } else {
+      announce(`Removed “${book.title}” from Up next.`)
+      if (from === 'card') focusAfterRender(actionsButton(book))
+      else {
+        // Stay in the list: the book that took its place, or the one before it.
+        const neighbour = queued[index + 1] ?? queued[index - 1]
+        focusAfterRender(...(neighbour ? [queueButton(neighbour.id, 'remove')] : []), actionsButton(book))
+      }
+    }
+  }
+
+  async function move(book: BookRecord, step: -1 | 1) {
+    const ids = moveQueued(upNext(books), book.id, step)
+    await store.setQueue(ids)
+    await render()
+    announce(`Moved “${book.title}” to place ${ids.indexOf(book.id) + 1} of ${ids.length}.`)
+    const same = step < 0 ? 'earlier' : 'later'
+    const other = step < 0 ? 'later' : 'earlier'
+    focusAfterRender(queueButton(book.id, same), queueButton(book.id, other))
+  }
+
+  function showActions(book: BookRecord) {
+    const progress = book.progress ?? 0
+    const queued = typeof book.queue === 'number'
+    const action = (label: string, svg: string, onclick: () => void, className = '') =>
+      h('button', { type: 'button', class: `action ${className}`.trim(), onclick }, icon(svg), label)
+    const first = action(
+      queued ? 'Remove from Up next' : 'Add to Up next',
+      queued ? icons.queueRemove : icons.queueAdd,
+      () => {
+        dialog.close()
+        void toggleQueue(book, 'card')
+      },
+    )
+    const details = [book.author, book.format.toUpperCase(), progress > 0 ? `${progressLabel(progress)} read` : 'Not started']
+    dialog.replaceChildren(
+      h('h2', { id: 'remove-heading' }, book.title),
+      h('p', { id: 'remove-text' }, details.filter(Boolean).join(' · ')),
+      h(
+        'div',
+        { class: 'action-list' },
+        first,
+        progress > 0 ? action('Clear progress', icons.restart, () => confirmClear(book)) : null,
+        action('Remove book', icons.trash, () => confirmRemove(book), 'danger'),
+      ),
+      h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel')),
+    )
+    // Closing restores focus to the actions button by itself, unless a re-render
+    // replaced that button meanwhile; then focus its replacement.
+    dialog.addEventListener(
+      'close',
+      () => {
+        const active = document.activeElement
+        if (!active || active === document.body || !active.isConnected) focusAfterRender(actionsButton(book))
+      },
+      { once: true },
+    )
+    dialog.showModal()
+    first.focus()
   }
 
   function confirmRemove(book: BookRecord) {
@@ -228,8 +399,7 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
           await store.clearPosition(book.id)
           await render()
           announce(`Cleared your progress in “${book.title}”.`)
-          // The clear button is gone now; focus the book itself.
-          list.querySelector<HTMLElement>(`a[href="#/read/${CSS.escape(encodeURIComponent(book.id))}"]`)?.focus()
+          focusAfterRender(actionsButton(book))
         },
       },
       'Clear progress',
@@ -384,7 +554,11 @@ export function libraryView(store: Store, readers: Partial<Record<BookFormat, Me
   document.addEventListener('dragleave', onDragLeave)
   document.addEventListener('drop', onDrop)
 
-  void render()
+  void (async () => {
+    grouping = (await store.getSettings()).library.group
+    groupSelect.value = grouping
+    await render()
+  })()
 
   return {
     element,
